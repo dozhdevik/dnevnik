@@ -1,0 +1,574 @@
+import Foundation
+import SwiftUI
+
+enum AppAccent: String, CaseIterable, Identifiable, Codable {
+    case ocean = "Океан"
+    case indigo = "Индиго"
+    case emerald = "Мята"
+    case coral = "Коралл"
+    case amber = "Янтарь"
+    case graphite = "Графит"
+
+    var id: String { rawValue }
+
+    var color: Color {
+        switch self {
+        case .ocean: return Color(red: 0.14, green: 0.56, blue: 0.98)
+        case .indigo: return Color(red: 0.36, green: 0.39, blue: 0.96)
+        case .emerald: return Color(red: 0.12, green: 0.72, blue: 0.54)
+        case .coral: return Color(red: 0.96, green: 0.38, blue: 0.36)
+        case .amber: return Color(red: 0.95, green: 0.62, blue: 0.14)
+        case .graphite: return Color(red: 0.52, green: 0.56, blue: 0.64)
+        }
+    }
+}
+
+enum AppAppearance: String, CaseIterable, Identifiable, Codable {
+    case system = "Система"
+    case light = "Светлая"
+    case dark = "Тёмная"
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+private struct PersistedState: Codable {
+    var profile: SchoolProfile?
+    var lessons: [LessonItem]
+    var homework: [HomeworkItem]
+    var grades: [SubjectGrades]
+    var doneHomeworkIDs: Set<String>
+    var deletedHomeworkIDs: Set<String>
+    var manualHomework: [HomeworkItem]
+    var manualGrades: [String: [GradeEntry]]
+    var bellsByWeekday: [Int: [BellSlot]]
+    var customHolidays: [HolidaySpan]
+    var lastSync: Date?
+    var gradeScaleRaw: Int
+    var schoolYearSystemRaw: Int
+    var strictRounding: Bool
+    var accentRaw: String
+    var appearanceRaw: String
+    var showGradeDroplets: Bool
+    var hwReminderEnabled: Bool
+    var hwReminderHour: Int
+    var hwReminderMinute: Int
+    var isDemoData: Bool
+}
+
+@MainActor
+final class DiaryStore: ObservableObject {
+    @Published var profile: SchoolProfile?
+    @Published var lessons: [LessonItem] = []
+    @Published var homework: [HomeworkItem] = []
+    @Published var grades: [SubjectGrades] = []
+    @Published var doneHomeworkIDs: Set<String> = []
+    @Published var deletedHomeworkIDs: Set<String> = []
+    @Published var manualHomework: [HomeworkItem] = []
+    @Published var manualGrades: [String: [GradeEntry]] = [:]
+    @Published var bellsByWeekday: [Int: [BellSlot]] = [:]
+    @Published var customHolidays: [HolidaySpan] = []
+
+    @Published var gradeScale: GradeScale = .five { didSet { save() } }
+    @Published var schoolYearSystem: SchoolYearSystem = .quarters { didSet { save() } }
+    @Published var strictRounding: Bool = false { didSet { save() } }
+    @Published var accent: AppAccent = .ocean { didSet { save() } }
+    @Published var appearance: AppAppearance = .system { didSet { save() } }
+    @Published var showGradeDroplets: Bool = true { didSet { save() } }
+    @Published var hwReminderEnabled: Bool = false { didSet { save(); rescheduleReminders() } }
+    @Published var hwReminderHour: Int = 18 { didSet { save(); rescheduleReminders() } }
+    @Published var hwReminderMinute: Int = 0 { didSet { save(); rescheduleReminders() } }
+
+    @Published var session: EpguSession?
+    @Published var isSyncing: Bool = false
+    @Published var syncError: String?
+    @Published var lastSync: Date?
+    @Published var isDemoData: Bool = false
+    @Published var showLoginSheet: Bool = false
+
+    private var saveURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("dnevnik_state_v1.json")
+    }
+
+    init() {
+        self.session = KeychainStore.loadSession()
+        load()
+        if session == nil && lessons.isEmpty {
+            loadDemoData()
+        }
+    }
+
+    var isSignedIn: Bool {
+        session?.isValid == true
+    }
+
+    // MARK: - Computed Views
+
+    var allHomework: [HomeworkItem] {
+        var list = homework.map { item -> HomeworkItem in
+            var copy = item
+            copy.isDone = doneHomeworkIDs.contains(item.id)
+            copy.isDeleted = deletedHomeworkIDs.contains(item.id)
+            return copy
+        }
+        for m in manualHomework {
+            var copy = m
+            copy.isDone = doneHomeworkIDs.contains(m.id)
+            copy.isDeleted = deletedHomeworkIDs.contains(m.id)
+            list.append(copy)
+        }
+        // Dedupe exact matches (same normalized subject, due, text)
+        var seen = Set<String>()
+        return list.filter { item in
+            let key = "\(item.shortSubject.lowercased())|\(item.dueDateISO)|\(item.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines))"
+            if item.isManual { return true }
+            return seen.insert(key).inserted
+        }.sorted { ($0.dueDateISO, $0.subject) < ($1.dueDateISO, $1.subject) }
+    }
+
+    var activeHomework: [HomeworkItem] {
+        allHomework.filter { !$0.isDeleted }
+    }
+
+    var trashedHomework: [HomeworkItem] {
+        allHomework.filter { $0.isDeleted }
+    }
+
+    var mergedGrades: [SubjectGrades] {
+        var map: [String: SubjectGrades] = [:]
+        for sg in grades {
+            map[sg.id] = sg
+        }
+        for (subjectName, entries) in manualGrades where !entries.isEmpty {
+            let key = subjectName.lowercased()
+            if var existing = map[key] {
+                existing.marks.append(contentsOf: entries)
+                existing.marks.sort { $0.dateISO < $1.dateISO }
+                map[key] = existing
+            } else {
+                map[key] = SubjectGrades(name: subjectName, marks: entries.sorted { $0.dateISO < $1.dateISO }, periodMark: "", yearMark: "", serverAverage: "")
+            }
+        }
+        return map.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func lessons(for date: Date) -> [LessonItem] {
+        let iso = DateUtils.isoString(date)
+        return lessons.filter { $0.dateISO == iso }.sorted {
+            if $0.number != $1.number { return $0.number < $1.number }
+            return $0.startTime < $1.startTime
+        }
+    }
+
+    func homework(for lesson: LessonItem) -> [HomeworkItem] {
+        let byId = activeHomework.filter { !$0.lessonId.isEmpty && $0.lessonId == lesson.id }
+        if !byId.isEmpty { return byId }
+        return activeHomework.filter {
+            $0.dueDateISO == lesson.dateISO &&
+            SubjectAliases.normalized($0.subject).lowercased() == SubjectAliases.normalized(lesson.subject).lowercased()
+        }
+    }
+
+    func bellSlots(for isoWeekday: Int) -> [BellSlot] {
+        bellsByWeekday[isoWeekday] ?? BellSlot.defaultSlots
+    }
+
+    func setBellSlots(_ slots: [BellSlot], for isoWeekday: Int) {
+        bellsByWeekday[isoWeekday] = slots.sorted { $0.startMinutes < $1.startMinutes }
+        save()
+    }
+
+    func resetBellSlots(for isoWeekday: Int) {
+        bellsByWeekday.removeValue(forKey: isoWeekday)
+        save()
+    }
+
+    func allHolidays(for date: Date = Date()) -> [HolidaySpan] {
+        let sy = DateUtils.schoolYearStart(for: date)
+        let auto = schoolYearSystem.breaks(schoolYear: sy)
+        return (auto + customHolidays).sorted { $0.from < $1.from }
+    }
+
+    func holiday(on date: Date) -> HolidaySpan? {
+        allHolidays(for: date).first { $0.contains(date) }
+    }
+
+    func addCustomHoliday(name: String, from: Date, to: Date) {
+        let safeTo = max(from, to)
+        customHolidays.append(HolidaySpan(name: name.isEmpty ? "Каникулы" : name, from: from, to: safeTo, isCustom: true))
+        save()
+    }
+
+    func removeCustomHoliday(id: String) {
+        customHolidays.removeAll { $0.id == id }
+        save()
+    }
+
+    // MARK: - Homework & Grade Actions
+
+    func toggleDone(_ item: HomeworkItem) {
+        if doneHomeworkIDs.contains(item.id) {
+            doneHomeworkIDs.remove(item.id)
+        } else {
+            doneHomeworkIDs.insert(item.id)
+        }
+        save()
+        rescheduleReminders()
+    }
+
+    func moveToTrash(_ item: HomeworkItem) {
+        deletedHomeworkIDs.insert(item.id)
+        save()
+        rescheduleReminders()
+    }
+
+    func restoreFromTrash(_ item: HomeworkItem) {
+        deletedHomeworkIDs.remove(item.id)
+        save()
+        rescheduleReminders()
+    }
+
+    func deleteForever(_ item: HomeworkItem) {
+        if item.isManual {
+            manualHomework.removeAll { $0.id == item.id }
+            deletedHomeworkIDs.remove(item.id)
+            doneHomeworkIDs.remove(item.id)
+        } else {
+            deletedHomeworkIDs.insert(item.id)
+        }
+        save()
+    }
+
+    func emptyTrash() {
+        let manualIds = Set(manualHomework.map(\.id))
+        manualHomework.removeAll { deletedHomeworkIDs.contains($0.id) }
+        deletedHomeworkIDs.subtract(manualIds)
+        save()
+    }
+
+    func addManualHomework(subject: String, text: String, dueDate: Date) {
+        let hw = HomeworkItem(
+            id: "manual_\(UUID().uuidString)",
+            subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+            dueDateISO: DateUtils.isoString(dueDate),
+            assignedDateISO: DateUtils.isoString(Date()),
+            isDone: false,
+            isDeleted: false,
+            isManual: true,
+            lessonId: "",
+            attachments: []
+        )
+        manualHomework.append(hw)
+        save()
+        rescheduleReminders()
+    }
+
+    func addManualGrade(subject: String, value: String, weight: Int, date: Date, comment: String) {
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let entry = GradeEntry(
+            id: "mgrade_\(UUID().uuidString)",
+            value: value.trimmingCharacters(in: .whitespacesAndNewlines),
+            weight: max(1, weight),
+            dateISO: DateUtils.isoString(date),
+            workKind: "Вручную",
+            comment: comment,
+            periodId: "",
+            periodName: "",
+            isManual: true
+        )
+        manualGrades[trimmed, default: []].append(entry)
+        save()
+    }
+
+    func removeManualGrade(subject: String, entryId: String) {
+        manualGrades[subject]?.removeAll { $0.id == entryId }
+        if manualGrades[subject]?.isEmpty == true {
+            manualGrades.removeValue(forKey: subject)
+        }
+        save()
+    }
+
+    // MARK: - Auth & Sync
+
+    func completeLogin(session newSession: EpguSession) async {
+        self.session = newSession
+        KeychainStore.saveSession(newSession)
+        self.isDemoData = false
+        self.showLoginSheet = false
+        await syncNow()
+    }
+
+    func signOut() {
+        KeychainStore.clearSession()
+        session = nil
+        profile = nil
+        lessons = []
+        homework = []
+        grades = []
+        lastSync = nil
+        syncError = nil
+        loadDemoData()
+        save()
+    }
+
+    func syncNow(anchorDate: Date = Date()) async {
+        guard let currentSession = session, currentSession.isValid else {
+            return
+        }
+        guard !isSyncing else { return }
+        isSyncing = true
+        syncError = nil
+        defer { isSyncing = false }
+
+        let client = EpguClient(session: currentSession) { [weak self] updated in
+            KeychainStore.saveSession(updated)
+            Task { @MainActor in
+                self?.session = updated
+            }
+        }
+
+        do {
+            let prof = try await client.fetchProfile()
+            self.profile = prof
+
+            let monday = DateUtils.mondayOfWeek(containing: anchorDate)
+            let schedFrom = DateUtils.addingWeeks(-1, to: monday)
+            let schedTo = DateUtils.addingDays(20, to: monday)
+
+            async let schedTask = client.fetchSchedule(profile: prof, from: schedFrom, to: schedTo)
+            async let hwTask = client.fetchHomework(profile: prof, from: schedFrom, to: schedTo)
+            async let marksTask = client.fetchMarks(profile: prof)
+
+            let (fetchedLessons, fetchedHW, fetchedMarks) = try await (schedTask, hwTask, marksTask)
+            self.lessons = fetchedLessons
+            self.homework = fetchedHW
+            self.grades = fetchedMarks
+            self.isDemoData = false
+            self.lastSync = Date()
+            save()
+            rescheduleReminders()
+        } catch {
+            self.syncError = error.localizedDescription
+        }
+    }
+
+    func rescheduleReminders() {
+        NotificationService.scheduleHomeworkReminder(
+            enabled: hwReminderEnabled,
+            hour: hwReminderHour,
+            minute: hwReminderMinute,
+            homework: activeHomework
+        )
+    }
+
+    // MARK: - Persistence
+
+    private func save() {
+        let payload = PersistedState(
+            profile: profile,
+            lessons: lessons,
+            homework: homework,
+            grades: grades,
+            doneHomeworkIDs: doneHomeworkIDs,
+            deletedHomeworkIDs: deletedHomeworkIDs,
+            manualHomework: manualHomework,
+            manualGrades: manualGrades,
+            bellsByWeekday: bellsByWeekday,
+            customHolidays: customHolidays,
+            lastSync: lastSync,
+            gradeScaleRaw: gradeScale.rawValue,
+            schoolYearSystemRaw: schoolYearSystem.rawValue,
+            strictRounding: strictRounding,
+            accentRaw: accent.rawValue,
+            appearanceRaw: appearance.rawValue,
+            showGradeDroplets: showGradeDroplets,
+            hwReminderEnabled: hwReminderEnabled,
+            hwReminderHour: hwReminderHour,
+            hwReminderMinute: hwReminderMinute,
+            isDemoData: isDemoData
+        )
+        if let data = try? JSONEncoder().encode(payload) {
+            try? data.write(to: saveURL, options: .atomic)
+        }
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: saveURL),
+              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+            return
+        }
+        profile = state.profile
+        lessons = state.lessons
+        homework = state.homework
+        grades = state.grades
+        doneHomeworkIDs = state.doneHomeworkIDs
+        deletedHomeworkIDs = state.deletedHomeworkIDs
+        manualHomework = state.manualHomework
+        manualGrades = state.manualGrades
+        bellsByWeekday = state.bellsByWeekday
+        customHolidays = state.customHolidays
+        lastSync = state.lastSync
+        gradeScale = GradeScale(rawValue: state.gradeScaleRaw) ?? .five
+        schoolYearSystem = SchoolYearSystem(rawValue: state.schoolYearSystemRaw) ?? .quarters
+        strictRounding = state.strictRounding
+        accent = AppAccent(rawValue: state.accentRaw) ?? .ocean
+        appearance = AppAppearance(rawValue: state.appearanceRaw) ?? .system
+        showGradeDroplets = state.showGradeDroplets
+        hwReminderEnabled = state.hwReminderEnabled
+        hwReminderHour = state.hwReminderHour
+        hwReminderMinute = state.hwReminderMinute
+        isDemoData = state.isDemoData
+    }
+
+    // MARK: - Demo Preview Data (shown before connecting Госуслуги)
+
+    func loadDemoData() {
+        let today = DateUtils.startOfDay(Date())
+        let monday = DateUtils.mondayOfWeek(containing: today)
+        let tomorrow = DateUtils.addingDays(1, to: today)
+        let dISO = DateUtils.isoString(today)
+        let tISO = DateUtils.isoString(tomorrow)
+        let mISO = DateUtils.isoString(monday)
+
+        profile = .demo
+        isDemoData = true
+
+        lessons = [
+            LessonItem(
+                id: "demo_1", dateISO: dISO, startTime: "08:30", endTime: "09:15",
+                subject: "Алгебра", room: "304", teacher: "Иванова Елена Петровна",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "§14, №312–315 (в, г). Подготовиться к мини-самостоятельной по логарифмам.",
+                homeworkId: "demo_hw_1",
+                attachments: [AttachmentItem(title: "Конспект_логарифмы.pdf", url: "https://example.com")],
+                marks: [LessonMark(value: "5", weight: 2, comment: "Самостоятельная", workKind: "С/р")],
+                number: 1
+            ),
+            LessonItem(
+                id: "demo_2", dateISO: dISO, startTime: "09:25", endTime: "10:10",
+                subject: "Русский язык", room: "212", teacher: "Соколова Мария Ивановна",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "Упр. 184, выписать 5 предложений с причастными оборотами и подчеркнуть основы.",
+                homeworkId: "demo_hw_2",
+                attachments: [],
+                marks: [LessonMark(value: "4", weight: 1, comment: "", workKind: "Ответ")],
+                number: 2
+            ),
+            LessonItem(
+                id: "demo_3", dateISO: dISO, startTime: "10:25", endTime: "11:10",
+                subject: "Физика", room: "408", teacher: "Петров Андрей Сергеевич",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "Решить задачи 452, 455 из сборника Рымкевича. Записать дано и перевод в СИ.",
+                homeworkId: "demo_hw_3",
+                attachments: [],
+                marks: [],
+                number: 3
+            ),
+            LessonItem(
+                id: "demo_4", dateISO: dISO, startTime: "11:25", endTime: "12:10",
+                subject: "Английский язык", room: "115", teacher: "Морозова Анна Олеговна",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "SB p. 42 ex. 3, 4; выучить слова из модуля 3B.",
+                homeworkId: "demo_hw_4",
+                attachments: [],
+                marks: [LessonMark(value: "5", weight: 1, comment: "Диалог", workKind: "Устный")],
+                number: 4
+            ),
+            LessonItem(
+                id: "demo_5", dateISO: dISO, startTime: "12:25", endTime: "13:10",
+                subject: "Информатика", room: "220", teacher: "Волков Дмитрий Алексеевич",
+                isDistant: true, isCancelled: false, isReplaced: false,
+                homeworkText: "Написать программу на Python для сортировки списка подсчётом и прикрепить файл.",
+                homeworkId: "demo_hw_5",
+                attachments: [AttachmentItem(title: "Условие задачи", url: "https://example.com")],
+                marks: [],
+                number: 5
+            ),
+            LessonItem(
+                id: "demo_6", dateISO: tISO, startTime: "08:30", endTime: "09:15",
+                subject: "Геометрия", room: "304", teacher: "Иванова Елена Петровна",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "Доказать теорему о трёх перпендикулярах, №143.",
+                homeworkId: "demo_hw_6",
+                attachments: [],
+                marks: [],
+                number: 1
+            ),
+            LessonItem(
+                id: "demo_7", dateISO: tISO, startTime: "09:25", endTime: "10:10",
+                subject: "История", room: "310", teacher: "Новиков Сергей Павлович",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "§21, ответить письменно на вопросы 2 и 4 после параграфа.",
+                homeworkId: "demo_hw_7",
+                attachments: [],
+                marks: [],
+                number: 2
+            ),
+            LessonItem(
+                id: "demo_8", dateISO: tISO, startTime: "10:25", endTime: "11:10",
+                subject: "Литература", room: "212", teacher: "Соколова Мария Ивановна",
+                isDistant: false, isCancelled: false, isReplaced: false,
+                homeworkText: "Дочитать 2 главу «Обломова», выписать цитаты для характеристики героя.",
+                homeworkId: "demo_hw_8",
+                attachments: [],
+                marks: [],
+                number: 3
+            ),
+        ]
+
+        homework = [
+            HomeworkItem(id: "demo_hw_1", subject: "Алгебра", text: "§14, №312–315 (в, г). Подготовиться к мини-самостоятельной по логарифмам.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_1", attachments: [AttachmentItem(title: "Конспект_логарифмы.pdf", url: "https://example.com")]),
+            HomeworkItem(id: "demo_hw_2", subject: "Русский язык", text: "Упр. 184, выписать 5 предложений с причастными оборотами и подчеркнуть основы.", dueDateISO: dISO, assignedDateISO: mISO, isDone: true, isDeleted: false, isManual: false, lessonId: "demo_2", attachments: []),
+            HomeworkItem(id: "demo_hw_3", subject: "Физика", text: "Решить задачи 452, 455 из сборника Рымкевича. Записать дано и перевод в СИ.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_3", attachments: []),
+            HomeworkItem(id: "demo_hw_4", subject: "Английский язык", text: "SB p. 42 ex. 3, 4; выучить слова из модуля 3B.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_4", attachments: []),
+            HomeworkItem(id: "demo_hw_5", subject: "Информатика", text: "Написать программу на Python для сортировки списка подсчётом и прикрепить файл.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_5", attachments: []),
+            HomeworkItem(id: "demo_hw_6", subject: "Геометрия", text: "Доказать теорему о трёх перпендикулярах, №143.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_6", attachments: []),
+            HomeworkItem(id: "demo_hw_7", subject: "История", text: "§21, ответить письменно на вопросы 2 и 4 после параграфа.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_7", attachments: []),
+            HomeworkItem(id: "demo_hw_8", subject: "Литература", text: "Дочитать 2 главу «Обломова», выписать цитаты для характеристики героя.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_8", attachments: []),
+        ]
+        doneHomeworkIDs = ["demo_hw_2"]
+
+        func dAgo(_ n: Int) -> String { DateUtils.isoString(DateUtils.addingDays(-n, to: today)) }
+        grades = [
+            SubjectGrades(name: "Алгебра", marks: [
+                GradeEntry(id: "g1", value: "4", weight: 1, dateISO: dAgo(34), workKind: "Устный ответ", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g2", value: "5", weight: 2, dateISO: dAgo(26), workKind: "Контрольная работа", comment: "Отлично!", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g3", value: "4", weight: 1, dateISO: dAgo(18), workKind: "Работа на уроке", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g4", value: "5", weight: 2, dateISO: dAgo(9), workKind: "Самостоятельная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g5", value: "3/2", weight: 1, dateISO: dAgo(4), workKind: "Проверка ДЗ", comment: "Нужно доделать", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g6", value: "5", weight: 2, dateISO: dAgo(0), workKind: "Самостоятельная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+            ], periodMark: "", yearMark: "", serverAverage: ""),
+            SubjectGrades(name: "Русский язык", marks: [
+                GradeEntry(id: "g10", value: "4", weight: 1, dateISO: dAgo(30), workKind: "Диктант", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g11", value: "5", weight: 2, dateISO: dAgo(21), workKind: "Сочинение", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g12", value: "4", weight: 1, dateISO: dAgo(11), workKind: "Тест", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g13", value: "4", weight: 1, dateISO: dAgo(0), workKind: "Ответ", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+            ], periodMark: "", yearMark: "", serverAverage: ""),
+            SubjectGrades(name: "Физика", marks: [
+                GradeEntry(id: "g20", value: "5", weight: 2, dateISO: dAgo(28), workKind: "Лабораторная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g21", value: "5", weight: 1, dateISO: dAgo(15), workKind: "Ответ", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g22", value: "4", weight: 2, dateISO: dAgo(6), workKind: "Контрольная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+            ], periodMark: "", yearMark: "", serverAverage: ""),
+            SubjectGrades(name: "Английский язык", marks: [
+                GradeEntry(id: "g30", value: "5", weight: 1, dateISO: dAgo(24), workKind: "Словарь", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g31", value: "5", weight: 2, dateISO: dAgo(12), workKind: "Unit Test", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g32", value: "5", weight: 1, dateISO: dAgo(0), workKind: "Диалог", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+            ], periodMark: "", yearMark: "", serverAverage: ""),
+            SubjectGrades(name: "Информатика", marks: [
+                GradeEntry(id: "g40", value: "5", weight: 2, dateISO: dAgo(20), workKind: "Практическая", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+                GradeEntry(id: "g41", value: "5", weight: 1, dateISO: dAgo(7), workKind: "Задача", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
+            ], periodMark: "", yearMark: "", serverAverage: ""),
+        ]
+    }
+}

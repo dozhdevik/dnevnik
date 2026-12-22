@@ -1,0 +1,284 @@
+import Foundation
+
+struct AttachmentItem: Identifiable, Codable, Hashable {
+    var id: String { url + title }
+    let title: String
+    let url: String
+}
+
+struct LessonMark: Identifiable, Codable, Hashable {
+    var id: String
+    let value: String
+    let weight: Int
+    let comment: String
+    let workKind: String
+
+    init(id: String = UUID().uuidString, value: String, weight: Int = 1, comment: String = "", workKind: String = "") {
+        self.id = id
+        self.value = value
+        self.weight = max(1, weight)
+        self.comment = comment
+        self.workKind = workKind
+    }
+}
+
+struct LessonItem: Identifiable, Codable, Hashable {
+    var id: String
+    let dateISO: String
+    let startTime: String
+    let endTime: String
+    let subject: String
+    let room: String
+    let teacher: String
+    let isDistant: Bool
+    let isCancelled: Bool
+    let isReplaced: Bool
+    let homeworkText: String
+    let homeworkId: String?
+    let attachments: [AttachmentItem]
+    let marks: [LessonMark]
+    var number: Int
+
+    var shortSubject: String {
+        SubjectAliases.short(subject)
+    }
+
+    var date: Date? {
+        DateUtils.parseDate(dateISO)
+    }
+}
+
+struct HomeworkItem: Identifiable, Codable, Hashable {
+    var id: String
+    let subject: String
+    let text: String
+    let dueDateISO: String
+    let assignedDateISO: String
+    var isDone: Bool
+    var isDeleted: Bool
+    var isManual: Bool
+    let lessonId: String
+    let attachments: [AttachmentItem]
+
+    var dueDate: Date? {
+        DateUtils.parseDate(dueDateISO)
+    }
+
+    var shortSubject: String {
+        SubjectAliases.short(subject)
+    }
+}
+
+struct GradeEntry: Identifiable, Codable, Hashable {
+    var id: String
+    let value: String
+    let weight: Int
+    let dateISO: String
+    let workKind: String
+    let comment: String
+    let periodId: String
+    let periodName: String
+    var isManual: Bool
+    var isHypothetical: Bool = false
+
+    var date: Date? {
+        DateUtils.parseDate(dateISO)
+    }
+
+    /// Splits combined marks like "3/2" into individual parts (3.2 fix).
+    var splitValues: [String] {
+        let parts = value
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? [value] : parts
+    }
+}
+
+struct SubjectGrades: Identifiable, Codable, Hashable {
+    var id: String { name.lowercased() }
+    let name: String
+    var marks: [GradeEntry]
+    var periodMark: String
+    var yearMark: String
+    var serverAverage: String
+
+    var shortName: String {
+        SubjectAliases.short(name)
+    }
+}
+
+struct SchoolProfile: Codable, Hashable {
+    var studentId: String
+    var fullName: String
+    var className: String
+    var role: String
+    var regionCode: String
+    var schoolYear: Int
+    var periods: [ServerPeriod]
+
+    static let demo = SchoolProfile(
+        studentId: "demo",
+        fullName: "Александр Смирнов",
+        className: "10А класс",
+        role: "STUDENT",
+        regionCode: "demo",
+        schoolYear: DateUtils.schoolYearStart(),
+        periods: []
+    )
+}
+
+struct ServerPeriod: Identifiable, Codable, Hashable {
+    var id: String
+    let title: String
+    let startISO: String
+    let endISO: String
+}
+
+struct BellSlot: Identifiable, Codable, Hashable {
+    var id: Int { number }
+    var number: Int
+    var startMinutes: Int
+    var endMinutes: Int
+
+    var rangeText: String {
+        "\(DateUtils.minutesToHHMM(startMinutes))–\(DateUtils.minutesToHHMM(endMinutes))"
+    }
+
+    static let defaultSlots: [BellSlot] = [
+        BellSlot(number: 1, startMinutes: 8 * 60 + 30, endMinutes: 9 * 60 + 15),
+        BellSlot(number: 2, startMinutes: 9 * 60 + 25, endMinutes: 10 * 60 + 10),
+        BellSlot(number: 3, startMinutes: 10 * 60 + 25, endMinutes: 11 * 60 + 10),
+        BellSlot(number: 4, startMinutes: 11 * 60 + 25, endMinutes: 12 * 60 + 10),
+        BellSlot(number: 5, startMinutes: 12 * 60 + 25, endMinutes: 13 * 60 + 10),
+        BellSlot(number: 6, startMinutes: 13 * 60 + 20, endMinutes: 14 * 60 + 5),
+        BellSlot(number: 7, startMinutes: 14 * 60 + 15, endMinutes: 15 * 60 + 0),
+    ]
+}
+
+struct HolidaySpan: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var fromISO: String
+    var toISO: String
+    var isCustom: Bool
+
+    init(id: String = UUID().uuidString, name: String, from: Date, to: Date, isCustom: Bool = false) {
+        self.id = id
+        self.name = name
+        self.fromISO = DateUtils.isoString(from)
+        self.toISO = DateUtils.isoString(to)
+        self.isCustom = isCustom
+    }
+
+    var from: Date { DateUtils.parseDate(fromISO) ?? Date() }
+    var to: Date { DateUtils.parseDate(toISO) ?? Date() }
+    var dayCount: Int { max(1, DateUtils.daysBetween(from, to) + 1) }
+
+    func contains(_ date: Date) -> Bool {
+        let d = DateUtils.startOfDay(date)
+        return d >= from && d <= to
+    }
+
+    var rangeText: String {
+        DateUtils.isSameDay(from, to)
+            ? DateUtils.ruShortDateFormatter.string(from: from)
+            : DateUtils.shortRange(from, to)
+    }
+}
+
+struct EpguSession: Codable {
+    var deviceId: String
+    var entToken: String
+    var secret: String
+    var timestamp: String
+    var state: String
+    var userId: String
+    var sessionId: String
+    var accessToken: String
+    var refreshToken: String
+
+    var isValid: Bool {
+        !userId.isEmpty && (!sessionId.isEmpty || !accessToken.isEmpty)
+    }
+}
+
+struct PendingEpguAuth: Codable {
+    let deviceId: String
+    let entToken: String
+    let secret: String
+    let timestamp: String
+    let state: String
+    let codeVerifier: String
+    let authURL: String
+}
+
+enum SubjectAliases {
+    private static let map: [String: String] = [
+        "алгебра и начала математического анализа": "Алгебра",
+        "алгебра": "Алгебра",
+        "геометрия": "Геометрия",
+        "вероятность и статистика": "ВиС",
+        "русский язык": "Русский",
+        "литература": "Литература",
+        "иностранный язык английский": "Английский",
+        "иностранный язык английский язык": "Английский",
+        "английский язык": "Английский",
+        "физическая культура": "Физкультура",
+        "физкультура": "Физкультура",
+        "основы безопасности и защиты родины": "ОБЗР",
+        "труд технология": "Технология",
+        "изобразительное искусство": "ИЗО",
+        "разговоры о важном": "РоВ",
+        "информатика": "Информатика",
+        "обществознание": "Общество",
+        "история": "История",
+        "биология": "Биология",
+        "физика": "Физика",
+        "химия": "Химия",
+        "география": "География",
+    ]
+
+    private static let ultraShort: [String: String] = [
+        "алгебра": "Алг",
+        "геометрия": "Гео",
+        "русский язык": "Рус",
+        "русский": "Рус",
+        "литература": "Лит",
+        "английский": "Англ",
+        "физкультура": "Физ-ра",
+        "информатика": "Инф",
+        "история": "Ист",
+        "обществознание": "Общ",
+        "общество": "Общ",
+        "биология": "Био",
+        "химия": "Хим",
+        "физика": "Физ",
+        "география": "Геогр",
+        "математика": "Мат",
+        "музыка": "Муз",
+        "технология": "Техн",
+        "изо": "ИЗО",
+        "вис": "ВиС",
+        "обзр": "ОБЗР",
+        "ров": "РоВ",
+    ]
+
+    static func normalized(_ subject: String) -> String {
+        let lower = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "(", with: " ")
+            .replacingOccurrences(of: ")", with: " ")
+            .replacingOccurrences(of: "  ", with: " ")
+        return map[lower] ?? subject.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func short(_ subject: String) -> String {
+        let norm = normalized(subject)
+        let key = norm.lowercased()
+        if let s = ultraShort[key] { return s }
+        if norm.count <= 9 { return norm }
+        return String(norm.prefix(7)) + "…"
+    }
+}
