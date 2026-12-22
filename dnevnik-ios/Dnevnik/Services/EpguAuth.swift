@@ -454,7 +454,8 @@ enum EpguAuth {
             guard let json = (try? JSONSerialization.jsonObject(with: Data(resp.body.utf8))) as? [String: Any] else {
                 return false
             }
-            try await saveTokens(into: &session, tokenJSON: json, fallbackRefresh: session.refreshToken)
+            let existingRefresh = session.refreshToken
+            try await saveTokens(into: &session, tokenJSON: json, fallbackRefresh: existingRefresh)
             return true
         } catch {
             return false
