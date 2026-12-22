@@ -49,49 +49,15 @@ struct HomeworkView: View {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         filterChips
 
-                        // Compact interactive droplet cloud (HOLD any droplet to peek!)
+                        // Signature Liquid Glass metaball droplet cluster (HOLD any droplet to peek!)
                         if !filtered.isEmpty && searchText.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Задержи каплю, чтобы посмотреть задание")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 4)
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    AdaptiveGlassContainer(spacing: 8) {
-                                        HStack(spacing: 8) {
-                                            ForEach(filtered.prefix(14)) { item in
-                                                HomeworkDroplet(
-                                                    title: item.shortSubject,
-                                                    isDone: item.isDone,
-                                                    hasAttachments: !item.attachments.isEmpty,
-                                                    accent: store.accent.color
-                                                )
-                                                .onTapGesture {
-                                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                                                        store.toggleDone(item)
-                                                    }
-                                                }
-                                                .contextMenu {
-                                                    hwActions(for: item)
-                                                } preview: {
-                                                    HomeworkPreviewCard(
-                                                        subject: item.subject,
-                                                        dueLabel: item.dueDate.map { DateUtils.dayTitle($0) } ?? item.dueDateISO,
-                                                        text: item.text,
-                                                        teacher: "",
-                                                        room: "",
-                                                        isDone: item.isDone,
-                                                        attachments: item.attachments,
-                                                        accent: store.accent.color
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        .padding(.vertical, 2)
-                                    }
-                                }
-                            }
+                            HomeworkDropletCluster(
+                                items: Array(filtered.prefix(12)),
+                                accent: store.accent.color,
+                                onToggleDone: { store.toggleDone($0) },
+                                onTrash: { store.moveToTrash($0) }
+                            )
+                            .padding(.vertical, 4)
                         }
 
                         if grouped.isEmpty {

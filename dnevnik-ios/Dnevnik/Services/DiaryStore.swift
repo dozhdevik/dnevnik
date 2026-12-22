@@ -527,15 +527,21 @@ final class DiaryStore: ObservableObject {
             ),
         ]
 
+        let dPlus2 = DateUtils.isoString(DateUtils.addingDays(2, to: today))
+        let dPlus3 = DateUtils.isoString(DateUtils.addingDays(3, to: today))
+        let dPlus4 = DateUtils.isoString(DateUtils.addingDays(4, to: today))
+        let dPlus11 = DateUtils.isoString(DateUtils.addingDays(11, to: today))
+
         homework = [
-            HomeworkItem(id: "demo_hw_1", subject: "Алгебра", text: "§14, №312–315 (в, г). Подготовиться к мини-самостоятельной по логарифмам.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_1", attachments: [AttachmentItem(title: "Конспект_логарифмы.pdf", url: "https://example.com")]),
+            HomeworkItem(id: "demo_hw_1", subject: "Алгебра", text: "§14, №312–315 (в, г). Подготовиться к мини-самостоятельной по логарифмам.", dueDateISO: dPlus4, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_1", attachments: [AttachmentItem(title: "Конспект_логарифмы.pdf", url: "https://example.com")]),
+            HomeworkItem(id: "demo_hw_1b", subject: "Алгебра", text: "Подготовить проект по показательным уравнениям и защитить решение у доски.", dueDateISO: dPlus11, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "", attachments: []),
             HomeworkItem(id: "demo_hw_2", subject: "Русский язык", text: "Упр. 184, выписать 5 предложений с причастными оборотами и подчеркнуть основы.", dueDateISO: dISO, assignedDateISO: mISO, isDone: true, isDeleted: false, isManual: false, lessonId: "demo_2", attachments: []),
-            HomeworkItem(id: "demo_hw_3", subject: "Физика", text: "Решить задачи 452, 455 из сборника Рымкевича. Записать дано и перевод в СИ.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_3", attachments: []),
-            HomeworkItem(id: "demo_hw_4", subject: "Английский язык", text: "SB p. 42 ex. 3, 4; выучить слова из модуля 3B.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_4", attachments: []),
-            HomeworkItem(id: "demo_hw_5", subject: "Информатика", text: "Написать программу на Python для сортировки списка подсчётом и прикрепить файл.", dueDateISO: dISO, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_5", attachments: []),
-            HomeworkItem(id: "demo_hw_6", subject: "Геометрия", text: "Доказать теорему о трёх перпендикулярах, №143.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_6", attachments: []),
-            HomeworkItem(id: "demo_hw_7", subject: "История", text: "§21, ответить письменно на вопросы 2 и 4 после параграфа.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_7", attachments: []),
-            HomeworkItem(id: "demo_hw_8", subject: "Литература", text: "Дочитать 2 главу «Обломова», выписать цитаты для характеристики героя.", dueDateISO: tISO, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_8", attachments: []),
+            HomeworkItem(id: "demo_hw_3", subject: "Физика", text: "Решить задачи 452, 455 из сборника Рымкевича. Записать дано и перевод в СИ.", dueDateISO: dPlus2, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_3", attachments: []),
+            HomeworkItem(id: "demo_hw_4", subject: "Английский язык", text: "SB p. 42 ex. 3, 4; выучить слова из модуля 3B.", dueDateISO: dPlus3, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_4", attachments: []),
+            HomeworkItem(id: "demo_hw_5", subject: "Информатика", text: "Написать программу на Python для сортировки списка подсчётом и прикрепить файл.", dueDateISO: dPlus2, assignedDateISO: mISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_5", attachments: []),
+            HomeworkItem(id: "demo_hw_6", subject: "Геометрия", text: "Доказать теорему о трёх перпендикулярах, №143.", dueDateISO: dPlus2, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_6", attachments: []),
+            HomeworkItem(id: "demo_hw_7", subject: "История", text: "§21, ответить письменно на вопросы 2 и 4 после параграфа.", dueDateISO: dPlus2, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_7", attachments: []),
+            HomeworkItem(id: "demo_hw_8", subject: "Литература", text: "Дочитать 2 главу «Обломова», выписать цитаты для характеристики героя.", dueDateISO: dPlus2, assignedDateISO: dISO, isDone: false, isDeleted: false, isManual: false, lessonId: "demo_8", attachments: []),
         ]
         doneHomeworkIDs = ["demo_hw_2"]
 

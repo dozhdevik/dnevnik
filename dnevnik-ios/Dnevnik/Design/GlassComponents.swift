@@ -123,38 +123,298 @@ extension View {
     }
 }
 
-// MARK: - Signature Liquid Glass Droplet (for Homework & Grades with Press-and-Hold Preview!)
+// MARK: - Signature Liquid Glass Metaball Droplets («КАПЛИ · ДОМАШКА»)
 
-struct HomeworkDroplet: View {
-    let title: String
-    let isDone: Bool
-    let hasAttachments: Bool
+enum HomeworkDaysLabel {
+    static func text(for dueDate: Date?) -> String {
+        guard let due = dueDate else { return "—" }
+        let days = DateUtils.daysBetween(Date(), due)
+        if days < 0 { return "проср." }
+        if days == 0 { return "сегодня" }
+        if days == 1 { return "завтра" }
+        return "\(days) дн"
+    }
+}
+
+/// Two plump oval droplets fused with a smooth liquid metaball neck (like `ВИ 11 дн ══ ВИ 4 дн`).
+struct MetaballPairShape: InsettableShape {
+    var gap: CGFloat = 18
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> MetaballPairShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard r.width > gap + 20, r.height > 10 else {
+            return Capsule().path(in: r)
+        }
+        let h = r.height
+        let halfW = (r.width - gap) / 2
+        let midX = r.midX
+        let leftRect = CGRect(x: r.minX, y: r.minY, width: halfW, height: h)
+        let rightRect = CGRect(x: r.maxX - halfW, y: r.minY, width: halfW, height: h)
+
+        var path = Path()
+        // Outer capsules form the plump ovals
+        path.addRoundedRect(in: leftRect, cornerSize: CGSize(width: h / 2, height: h / 2))
+        path.addRoundedRect(in: rightRect, cornerSize: CGSize(width: h / 2, height: h / 2))
+
+        // Concave liquid bridge smoothly joining the two ovals
+        let anchorOffset = min(halfW * 0.34, 24)
+        let lx = leftRect.maxX - anchorOffset
+        let rx = rightRect.minX + anchorOffset
+        let topY = r.minY + h * 0.04
+        let botY = r.maxY - h * 0.04
+        let neckPinch = h * 0.25
+
+        var bridge = Path()
+        bridge.move(to: CGPoint(x: lx, y: topY))
+        bridge.addQuadCurve(
+            to: CGPoint(x: rx, y: topY),
+            control: CGPoint(x: midX, y: r.minY + neckPinch)
+        )
+        bridge.addLine(to: CGPoint(x: rx, y: botY))
+        bridge.addQuadCurve(
+            to: CGPoint(x: lx, y: botY),
+            control: CGPoint(x: midX, y: r.maxY - neckPinch)
+        )
+        bridge.closeSubpath()
+        path.addPath(bridge)
+        return path
+    }
+}
+
+/// Interactive single or fused-pair cluster of big oval Liquid Glass droplets.
+struct HomeworkDropletCluster: View {
+    let items: [HomeworkItem]
     let accent: Color
+    let onToggleDone: (HomeworkItem) -> Void
+    let onTrash: (HomeworkItem) -> Void
 
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: isDone ? "checkmark.circle.fill" : "drop.fill")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(isDone ? Color.green : accent)
+    private enum ClusterNode: Identifiable {
+        case single(HomeworkItem)
+        case pair(HomeworkItem, HomeworkItem)
 
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .strikethrough(isDone, color: .secondary)
-                .foregroundStyle(isDone ? .secondary : .primary)
-
-            if hasAttachments {
-                Image(systemName: "paperclip")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        var id: String {
+            switch self {
+            case .single(let a): return "s_\(a.id)"
+            case .pair(let a, let b): return "p_\(a.id)_\(b.id)"
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+
+        var slots: Int {
+            switch self {
+            case .single: return 1
+            case .pair: return 2
+            }
+        }
+    }
+
+    private var nodes: [ClusterNode] {
+        // Preserve subject grouping so multiple assignments of the same subject fuse together.
+        var order: [String] = []
+        var bySubject: [String: [HomeworkItem]] = [:]
+        for item in items {
+            let key = item.shortSubject.lowercased()
+            if bySubject[key] == nil {
+                order.append(key)
+                bySubject[key] = []
+            }
+            bySubject[key]?.append(item)
+        }
+        var out: [ClusterNode] = []
+        for key in order {
+            let group = (bySubject[key] ?? []).sorted { $0.dueDateISO > $1.dueDateISO }
+            var i = 0
+            while i < group.count {
+                if i + 1 < group.count {
+                    out.append(.pair(group[i], group[i + 1]))
+                    i += 2
+                } else {
+                    out.append(.single(group[i]))
+                    i += 1
+                }
+            }
+        }
+        return out
+    }
+
+    private var rows: [[ClusterNode]] {
+        var result: [[ClusterNode]] = []
+        var current: [ClusterNode] = []
+        var used = 0
+        for node in nodes {
+            if used + node.slots > 3 && !current.isEmpty {
+                result.append(current)
+                current = []
+                used = 0
+            }
+            current.append(node)
+            used += node.slots
+        }
+        if !current.isEmpty {
+            result.append(current)
+        }
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("КАПЛИ · ДОМАШКА")
+                    .font(.caption.weight(.bold))
+                    .tracking(1.6)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(items.count) \(DateUtils.plural(items.count, "ЗАДАНИЕ", "ЗАДАНИЯ", "ЗАДАНИЙ"))")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+
+            AdaptiveGlassContainer(spacing: 12) {
+                VStack(spacing: 10) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 10) {
+                            Spacer(minLength: 0)
+                            ForEach(row) { node in
+                                switch node {
+                                case .single(let item):
+                                    singleBlob(item)
+                                case .pair(let first, let second):
+                                    fusedPairBlob(first, second)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func singleBlob(_ item: HomeworkItem) -> some View {
+        blobContent(item)
+            .frame(width: 102, height: 66)
+            .liquidGlass(
+                in: Capsule(),
+                tint: item.isDone ? Color.green.opacity(0.24) : accent.opacity(0.14),
+                interactive: true
+            )
+            .contentShape(Capsule())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                    onToggleDone(item)
+                }
+            }
+            .contextMenu {
+                blobMenu(for: item)
+            } preview: {
+                blobPreview(for: item)
+            }
+    }
+
+    private func fusedPairBlob(_ first: HomeworkItem, _ second: HomeworkItem) -> some View {
+        let gap: CGFloat = 16
+        let halfW: CGFloat = 100
+        let height: CGFloat = 66
+        let allDone = first.isDone && second.isDone
+
+        return HStack(spacing: gap) {
+            blobContent(first)
+                .frame(width: halfW, height: height)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                        onToggleDone(first)
+                    }
+                }
+                .contextMenu {
+                    blobMenu(for: first)
+                } preview: {
+                    blobPreview(for: first)
+                }
+
+            blobContent(second)
+                .frame(width: halfW, height: height)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                        onToggleDone(second)
+                    }
+                }
+                .contextMenu {
+                    blobMenu(for: second)
+                } preview: {
+                    blobPreview(for: second)
+                }
+        }
+        .frame(width: halfW * 2 + gap, height: height)
         .liquidGlass(
-            in: Capsule(),
-            tint: isDone ? Color.green.opacity(0.22) : accent.opacity(0.20),
+            in: MetaballPairShape(gap: gap),
+            tint: allDone ? Color.green.opacity(0.24) : accent.opacity(0.18),
             interactive: true
+        )
+    }
+
+    private func blobContent(_ item: HomeworkItem) -> some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 4) {
+                Text(item.shortSubject)
+                    .font(.headline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .strikethrough(item.isDone, color: .secondary)
+                    .foregroundStyle(item.isDone ? .secondary : .primary)
+
+                if !item.attachments.isEmpty {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(item.isDone ? "готово" : HomeworkDaysLabel.text(for: item.dueDate))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(item.isDone ? Color.green : .secondary)
+        }
+        .padding(.horizontal, 10)
+    }
+
+    @ViewBuilder
+    private func blobMenu(for item: HomeworkItem) -> some View {
+        Button {
+            onToggleDone(item)
+        } label: {
+            Label(item.isDone ? "Вернуть в активные" : "Отметить готовым", systemImage: item.isDone ? "arrow.uturn.backward" : "checkmark.circle")
+        }
+        Button {
+            UIPasteboard.general.string = "\(item.subject): \(item.text)"
+        } label: {
+            Label("Скопировать ДЗ", systemImage: "doc.on.doc")
+        }
+        Button(role: .destructive) {
+            onTrash(item)
+        } label: {
+            Label("В корзину", systemImage: "trash")
+        }
+    }
+
+    private func blobPreview(for item: HomeworkItem) -> some View {
+        HomeworkPreviewCard(
+            subject: item.subject,
+            dueLabel: item.dueDate.map { DateUtils.dayTitle($0) } ?? item.dueDateISO,
+            text: item.text,
+            teacher: "",
+            room: "",
+            isDone: item.isDone,
+            attachments: item.attachments,
+            accent: accent
         )
     }
 }

@@ -364,80 +364,49 @@ private struct LessonGlassCard: View {
                         }
                     }
 
-                    // Liquid Glass Droplets Row: Homework + Grades (HOLD to preview!)
-                    if hasHW || (store.showGradeDroplets && !lesson.marks.isEmpty) {
+                    // Clean homework text line (no inline droplet pill in schedule)
+                    if hasHW {
+                        HStack(spacing: 6) {
+                            Image(systemName: isHWDone ? "checkmark.circle.fill" : "text.alignleft")
+                                .font(.caption2)
+                                .foregroundStyle(isHWDone ? Color.green : .secondary)
+                            Text(effectiveHWText.isEmpty ? "Есть вложение" : effectiveHWText)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .strikethrough(isHWDone)
+                                .foregroundStyle(isHWDone ? .tertiary : .secondary)
+                            if !effectiveAttachments.isEmpty {
+                                Image(systemName: "paperclip")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+
+                    // Grade droplets (HOLD to preview details)
+                    if store.showGradeDroplets && !lesson.marks.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                if hasHW {
-                                    HomeworkDroplet(
-                                        title: isHWDone ? "Готово" : "ДЗ",
-                                        isDone: isHWDone,
-                                        hasAttachments: !effectiveAttachments.isEmpty,
-                                        accent: store.accent.color
-                                    )
-                                    .contentShape(Capsule())
-                                    .onTapGesture {
-                                        if let hw = primaryHW {
-                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                                                store.toggleDone(hw)
-                                            }
-                                        }
-                                    }
-                                    .contextMenu {
-                                        if let hw = primaryHW {
+                                ForEach(lesson.marks) { mark in
+                                    GradeDroplet(value: mark.value, weight: mark.weight, scale: store.gradeScale)
+                                        .contextMenu {
                                             Button {
-                                                store.toggleDone(hw)
+                                                UIPasteboard.general.string = "\(lesson.subject): \(mark.value)"
                                             } label: {
-                                                Label(hw.isDone ? "Снять отметку" : "Готово", systemImage: hw.isDone ? "arrow.uturn.backward" : "checkmark.circle")
+                                                Label("Скопировать", systemImage: "doc.on.doc")
                                             }
+                                        } preview: {
+                                            GradePreviewCard(
+                                                subject: lesson.subject,
+                                                value: mark.value,
+                                                weight: mark.weight,
+                                                dateText: DateUtils.dayTitle(lesson.date ?? Date()),
+                                                workKind: mark.workKind,
+                                                comment: mark.comment,
+                                                scale: store.gradeScale
+                                            )
                                         }
-                                        Button {
-                                            UIPasteboard.general.string = effectiveHWText
-                                        } label: {
-                                            Label("Скопировать ДЗ", systemImage: "doc.on.doc")
-                                        }
-                                        if let hw = primaryHW {
-                                            Button(role: .destructive) {
-                                                store.moveToTrash(hw)
-                                            } label: {
-                                                Label("В корзину", systemImage: "trash")
-                                            }
-                                        }
-                                    } preview: {
-                                        HomeworkPreviewCard(
-                                            subject: lesson.subject,
-                                            dueLabel: DateUtils.dayTitle(lesson.date ?? Date()),
-                                            text: effectiveHWText,
-                                            teacher: lesson.teacher,
-                                            room: lesson.room,
-                                            isDone: isHWDone,
-                                            attachments: effectiveAttachments,
-                                            accent: store.accent.color
-                                        )
-                                    }
-                                }
-
-                                if store.showGradeDroplets {
-                                    ForEach(lesson.marks) { mark in
-                                        GradeDroplet(value: mark.value, weight: mark.weight, scale: store.gradeScale)
-                                            .contextMenu {
-                                                Button {
-                                                    UIPasteboard.general.string = "\(lesson.subject): \(mark.value)"
-                                                } label: {
-                                                    Label("Скопировать", systemImage: "doc.on.doc")
-                                                }
-                                            } preview: {
-                                                GradePreviewCard(
-                                                    subject: lesson.subject,
-                                                    value: mark.value,
-                                                    weight: mark.weight,
-                                                    dateText: DateUtils.dayTitle(lesson.date ?? Date()),
-                                                    workKind: mark.workKind,
-                                                    comment: mark.comment,
-                                                    scale: store.gradeScale
-                                                )
-                                            }
-                                    }
                                 }
                             }
                             .padding(.vertical, 2)
