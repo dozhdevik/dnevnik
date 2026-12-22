@@ -436,8 +436,10 @@ struct HomeworkDropletCluster: View {
         let days = HomeworkDaysLabel.daysUntil(item.dueDate)
         let subColor: Color = {
             if item.isDone { return .green }
-            if let d = days, d < 0 { return .red }
-            if d == 0 { return .orange }
+            if let d = days {
+                if d < 0 { return .red }
+                if d == 0 { return .orange }
+            }
             return .secondary
         }()
 
