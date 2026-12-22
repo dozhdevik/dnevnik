@@ -20,29 +20,35 @@ struct RootTabView: View {
     @ViewBuilder
     private var tabContent: some View {
         TabView(selection: $selectedTab) {
-            ScheduleView()
+            HomeView()
                 .tabItem {
-                    Label("Дневник", systemImage: "calendar")
+                    Label("Главная", systemImage: "house.fill")
                 }
                 .tag(0)
 
-            HomeworkView()
+            ScheduleView()
                 .tabItem {
-                    Label("ДЗ", systemImage: "drop.fill")
+                    Label("Уроки", systemImage: "calendar")
                 }
                 .tag(1)
+
+            HomeworkView()
+                .tabItem {
+                    Label("ДЗ", systemImage: "checklist")
+                }
+                .tag(2)
 
             GradesView()
                 .tabItem {
                     Label("Оценки", systemImage: "chart.bar.xaxis")
                 }
-                .tag(2)
+                .tag(3)
 
             SettingsView()
                 .tabItem {
                     Label("Настройки", systemImage: "slider.horizontal.3")
                 }
-                .tag(3)
+                .tag(4)
         }
     }
 }

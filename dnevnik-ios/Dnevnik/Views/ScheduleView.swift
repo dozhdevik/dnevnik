@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct ScheduleView: View {
@@ -5,6 +6,9 @@ struct ScheduleView: View {
     @State private var selectedDate: Date = DateUtils.startOfDay(Date())
     @State private var selectedLesson: LessonItem?
     @State private var showAddHW = false
+    @State private var now: Date = Date()
+
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     private var weekMonday: Date {
         DateUtils.mondayOfWeek(containing: selectedDate)
@@ -16,6 +20,10 @@ struct ScheduleView: View {
 
     private var dayLessons: [LessonItem] {
         store.lessons(for: selectedDate)
+    }
+
+    private var todayFocus: DiaryStore.LessonFocus? {
+        store.lessonFocus(for: selectedDate, now: now)
     }
 
     var body: some View {
@@ -45,10 +53,12 @@ struct ScheduleView: View {
                             AdaptiveGlassContainer(spacing: 14) {
                                 VStack(spacing: 12) {
                                     ForEach(dayLessons) { lesson in
+                                        let isFocused = todayFocus?.lessonId == lesson.id
                                         LessonGlassCard(
                                             lesson: lesson,
                                             linkedHomework: store.homework(for: lesson),
-                                            bells: store.bellSlots(for: DateUtils.isoWeekday(selectedDate))
+                                            bells: store.bellSlots(for: DateUtils.isoWeekday(selectedDate)),
+                                            focus: isFocused ? todayFocus : nil
                                         )
                                         .onTapGesture {
                                             selectedLesson = lesson
@@ -98,6 +108,9 @@ struct ScheduleView: View {
                     }
                     .disabled(!store.isSignedIn || store.isSyncing)
                 }
+            }
+            .onReceive(clock) { tick in
+                now = tick
             }
             .sheet(item: $selectedLesson) { lesson in
                 LessonDetailSheet(lesson: lesson, date: selectedDate)
@@ -269,6 +282,10 @@ private struct LessonGlassCard: View {
     let lesson: LessonItem
     let linkedHomework: [HomeworkItem]
     let bells: [BellSlot]
+    let focus: DiaryStore.LessonFocus?
+
+    private var isHighlighted: Bool { focus != nil }
+    private var isCurrent: Bool { focus?.kind == .current }
 
     private var displayTime: (String, String) {
         if !lesson.startTime.isEmpty {
@@ -300,25 +317,43 @@ private struct LessonGlassCard: View {
     private var hasHW: Bool { !effectiveHWText.isEmpty || !effectiveAttachments.isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: isHighlighted ? 12 : 10) {
+            if let focus {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(focus.kind == .current ? store.accent.color : .orange)
+                        .frame(width: 7, height: 7)
+                    Text(focus.kind == .current ? "СЕЙЧАС · ЕЩЁ \(focus.minutesLeft) МИН" : "ДАЛЕЕ · ЧЕРЕЗ \(focus.minutesLeft) МИН")
+                        .font(.caption2.weight(.heavy))
+                        .tracking(1.1)
+                        .foregroundStyle(focus.kind == .current ? store.accent.color : .orange)
+                    Spacer()
+                    Text("\(displayTime.0)–\(displayTime.1)")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             HStack(alignment: .top, spacing: 12) {
                 // Number & Bell time
                 VStack(spacing: 2) {
                     Text("\(lesson.number)")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(lesson.isCancelled ? .secondary : store.accent.color)
-                        .frame(width: 28, height: 28)
+                        .font((isHighlighted ? Font.title3 : Font.subheadline).weight(.bold))
+                        .foregroundStyle(lesson.isCancelled ? .secondary : (isCurrent ? store.accent.color : (isHighlighted ? .orange : store.accent.color)))
+                        .frame(width: isHighlighted ? 36 : 28, height: isHighlighted ? 36 : 28)
                         .liquidGlass(
                             in: Circle(),
-                            tint: (lesson.isCancelled ? Color.gray : store.accent.color).opacity(0.18)
+                            tint: (lesson.isCancelled ? Color.gray : (isHighlighted ? (isCurrent ? store.accent.color : .orange) : store.accent.color)).opacity(isHighlighted ? 0.28 : 0.18)
                         )
-                    Text(displayTime.0)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    if !displayTime.1.isEmpty {
-                        Text(displayTime.1)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.tertiary)
+                    if !isHighlighted {
+                        Text(displayTime.0)
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if !displayTime.1.isEmpty {
+                            Text(displayTime.1)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
                 .frame(width: 44)
@@ -327,7 +362,7 @@ private struct LessonGlassCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 6) {
                         Text(lesson.subject)
-                            .font(.headline.weight(.semibold))
+                            .font((isHighlighted ? Font.title2 : Font.headline).weight(isHighlighted ? .bold : .semibold))
                             .strikethrough(lesson.isCancelled)
                             .foregroundStyle(lesson.isCancelled ? .secondary : .primary)
                             .lineLimit(2)
@@ -416,9 +451,18 @@ private struct LessonGlassCard: View {
                 }
                 Spacer(minLength: 0)
             }
+
+            if let focus, focus.kind == .current {
+                ProgressView(value: min(1, max(0, focus.progress)))
+                    .tint(store.accent.color)
+            }
         }
-        .padding(14)
-        .liquidGlassCard(cornerRadius: 24)
+        .padding(.horizontal, isHighlighted ? 16 : 14)
+        .padding(.vertical, isHighlighted ? 20 : 14)
+        .liquidGlassCard(
+            cornerRadius: isHighlighted ? 26 : 24,
+            tint: focus.map { $0.kind == .current ? store.accent.color.opacity(0.22) : Color.orange.opacity(0.16) }
+        )
         // Also allow long-pressing the entire lesson card to peek at homework!
         .contextMenu {
             if hasHW {

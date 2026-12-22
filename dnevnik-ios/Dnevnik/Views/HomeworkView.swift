@@ -49,17 +49,6 @@ struct HomeworkView: View {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         filterChips
 
-                        // Signature Liquid Glass metaball droplet cluster (HOLD any droplet to peek!)
-                        if !filtered.isEmpty && searchText.isEmpty {
-                            HomeworkDropletCluster(
-                                items: Array(filtered.prefix(12)),
-                                accent: store.accent.color,
-                                onToggleDone: { store.toggleDone($0) },
-                                onTrash: { store.moveToTrash($0) }
-                            )
-                            .padding(.vertical, 4)
-                        }
-
                         if grouped.isEmpty {
                             VStack(spacing: 10) {
                                 Image(systemName: filter == .done ? "checkmark.seal" : "drop")

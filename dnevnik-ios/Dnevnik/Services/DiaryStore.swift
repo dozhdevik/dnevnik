@@ -192,6 +192,118 @@ final class DiaryStore: ObservableObject {
         save()
     }
 
+    /// Automatically extracts real bell timings from synced MySchool `student_lessons` per weekday.
+    @discardableResult
+    func syncBellsFromLessons(overwriteManual: Bool = false) -> Int {
+        var updatedDays = 0
+        var collected: [Int: [Int: (start: Int, end: Int)]] = [:]
+        for lesson in lessons where !lesson.isCancelled {
+            guard let date = lesson.date,
+                  let s = DateUtils.hhmmToMinutes(lesson.startTime),
+                  let e = DateUtils.hhmmToMinutes(lesson.endTime),
+                  e > s else { continue }
+            let wd = DateUtils.isoWeekday(date)
+            if collected[wd]?[lesson.number] == nil {
+                collected[wd, default: [:]][lesson.number] = (s, e)
+            }
+        }
+        for (wd, slotsMap) in collected {
+            if !overwriteManual && bellsByWeekday[wd] != nil { continue }
+            let built = slotsMap.keys.sorted().compactMap { num -> BellSlot? in
+                guard let t = slotsMap[num] else { return nil }
+                return BellSlot(number: num, startMinutes: t.start, endMinutes: t.end)
+            }
+            if !built.isEmpty {
+                bellsByWeekday[wd] = built
+                updatedDays += 1
+            }
+        }
+        if updatedDays > 0 { save() }
+        return updatedDays
+    }
+
+    // MARK: - Live Lesson Highlight & Smart Home Day
+
+    struct LessonFocus {
+        enum Kind {
+            case current // lesson is happening right now
+            case next    // break or before school -> next upcoming lesson
+        }
+        let lessonId: String
+        let kind: Kind
+        let startMinutes: Int
+        let endMinutes: Int
+        let minutesLeft: Int
+        let progress: Double // 0...1 during current lesson
+    }
+
+    func lessonTimeRange(_ lesson: LessonItem, date: Date) -> (start: Int, end: Int)? {
+        if let s = DateUtils.hhmmToMinutes(lesson.startTime),
+           let e = DateUtils.hhmmToMinutes(lesson.endTime), e > s {
+            return (s, e)
+        }
+        let slots = bellSlots(for: DateUtils.isoWeekday(date))
+        if let slot = slots.first(where: { $0.number == lesson.number }), slot.endMinutes > slot.startMinutes {
+            return (slot.startMinutes, slot.endMinutes)
+        }
+        return nil
+    }
+
+    func currentMinuteOfDay(now: Date = Date()) -> Int {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: now)
+        return (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+    }
+
+    /// Returns which lesson on `date` (when `date` is today) should be highlighted as current or next.
+    func lessonFocus(for date: Date, now: Date = Date()) -> LessonFocus? {
+        guard DateUtils.isSameDay(date, now) else { return nil }
+        let list = lessons(for: date).filter { !$0.isCancelled }
+        guard !list.isEmpty else { return nil }
+        let nowMin = currentMinuteOfDay(now: now)
+
+        for lesson in list {
+            guard let range = lessonTimeRange(lesson, date: date) else { continue }
+            if nowMin >= range.start && nowMin < range.end {
+                let dur = max(1, range.end - range.start)
+                return LessonFocus(
+                    lessonId: lesson.id,
+                    kind: .current,
+                    startMinutes: range.start,
+                    endMinutes: range.end,
+                    minutesLeft: max(1, range.end - nowMin),
+                    progress: Double(nowMin - range.start) / Double(dur)
+                )
+            }
+            if nowMin < range.start {
+                return LessonFocus(
+                    lessonId: lesson.id,
+                    kind: .next,
+                    startMinutes: range.start,
+                    endMinutes: range.end,
+                    minutesLeft: max(1, range.start - nowMin),
+                    progress: 0
+                )
+            }
+        }
+        return nil
+    }
+
+    /// Returns today while lessons are active (or < 30 min after the last lesson ended), otherwise tomorrow.
+    func homeDisplayInfo(now: Date = Date()) -> (date: Date, isTomorrow: Bool, lessonsEnded: Bool) {
+        let today = DateUtils.startOfDay(now)
+        let tomorrow = DateUtils.addingDays(1, to: today)
+        let todayLessons = lessons(for: today).filter { !$0.isCancelled }
+        guard !todayLessons.isEmpty else {
+            return (tomorrow, true, false)
+        }
+        let nowMin = currentMinuteOfDay(now: now)
+        let lastEnd = todayLessons.compactMap { lessonTimeRange($0, date: today)?.end }.max() ?? 0
+        if lastEnd > 0 && nowMin >= lastEnd + 30 {
+            return (tomorrow, true, true)
+        }
+        return (today, false, lastEnd > 0 && nowMin >= lastEnd)
+    }
+
     func allHolidays(for date: Date = Date()) -> [HolidaySpan] {
         let sy = DateUtils.schoolYearStart(for: date)
         let auto = schoolYearSystem.breaks(schoolYear: sy)
@@ -356,6 +468,7 @@ final class DiaryStore: ObservableObject {
             self.grades = fetchedMarks
             self.isDemoData = false
             self.lastSync = Date()
+            self.syncBellsFromLessons(overwriteManual: false)
             save()
             rescheduleReminders()
         } catch {

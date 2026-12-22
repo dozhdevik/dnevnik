@@ -126,19 +126,52 @@ extension View {
 // MARK: - Signature Liquid Glass Metaball Droplets («КАПЛИ · ДОМАШКА»)
 
 enum HomeworkDaysLabel {
+    static func daysUntil(_ dueDate: Date?) -> Int? {
+        guard let due = dueDate else { return nil }
+        return DateUtils.daysBetween(Date(), due)
+    }
+
     static func text(for dueDate: Date?) -> String {
-        guard let due = dueDate else { return "—" }
-        let days = DateUtils.daysBetween(Date(), due)
+        guard let days = daysUntil(dueDate) else { return "—" }
         if days < 0 { return "проср." }
         if days == 0 { return "сегодня" }
         if days == 1 { return "завтра" }
         return "\(days) дн"
     }
+
+    /// Closer deadline => larger, plumper droplet (both width and height scale smoothly).
+    static func bubbleSize(for item: HomeworkItem) -> CGSize {
+        if item.isDone {
+            return CGSize(width: 86, height: 52)
+        }
+        guard let days = daysUntil(item.dueDate) else {
+            return CGSize(width: 96, height: 60)
+        }
+        switch days {
+        case ...0: return CGSize(width: 122, height: 78) // overdue or today: largest
+        case 1:    return CGSize(width: 114, height: 72) // tomorrow
+        case 2:    return CGSize(width: 104, height: 66)
+        case 3:    return CGSize(width: 98, height: 62)
+        case 4...6: return CGSize(width: 92, height: 58)
+        default:   return CGSize(width: 84, height: 52)  // 7+ days: smallest
+        }
+    }
+
+    static func tint(for item: HomeworkItem, accent: Color) -> Color {
+        if item.isDone { return Color.green.opacity(0.24) }
+        guard let days = daysUntil(item.dueDate) else { return accent.opacity(0.14) }
+        if days < 0 { return Color.red.opacity(0.26) }
+        if days == 0 { return Color.orange.opacity(0.26) }
+        if days == 1 { return accent.opacity(0.26) }
+        return accent.opacity(0.14)
+    }
 }
 
-/// Two plump oval droplets fused with a smooth liquid metaball neck (like `ВИ 11 дн ══ ВИ 4 дн`).
+/// Two oval droplets (optionally different sizes!) fused with a smooth liquid metaball neck.
 struct MetaballPairShape: InsettableShape {
-    var gap: CGFloat = 18
+    var leftSize: CGSize
+    var rightSize: CGSize
+    var gap: CGFloat = 16
     var insetAmount: CGFloat = 0
 
     func inset(by amount: CGFloat) -> MetaballPairShape {
@@ -149,38 +182,52 @@ struct MetaballPairShape: InsettableShape {
 
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
-        guard r.width > gap + 20, r.height > 10 else {
+        guard r.width > gap + 20, r.height > 12 else {
             return Capsule().path(in: r)
         }
-        let h = r.height
-        let halfW = (r.width - gap) / 2
-        let midX = r.midX
-        let leftRect = CGRect(x: r.minX, y: r.minY, width: halfW, height: h)
-        let rightRect = CGRect(x: r.maxX - halfW, y: r.minY, width: halfW, height: h)
+        let maxH = max(1, max(leftSize.height, rightSize.height))
+        let lh = max(12, min(r.height, r.height * (leftSize.height / maxH)))
+        let rh = max(12, min(r.height, r.height * (rightSize.height / maxH)))
+        let totalBaseW = max(1, leftSize.width + rightSize.width + gap)
+        let scaleX = r.width / totalBaseW
+        let lw = max(12, leftSize.width * scaleX)
+        let rw = max(12, rightSize.width * scaleX)
+        let actualGap = gap * scaleX
+
+        let leftRect = CGRect(x: r.minX, y: r.midY - lh / 2, width: lw, height: lh)
+        let rightRect = CGRect(x: r.minX + lw + actualGap, y: r.midY - rh / 2, width: rw, height: rh)
 
         var path = Path()
-        // Outer capsules form the plump ovals
-        path.addRoundedRect(in: leftRect, cornerSize: CGSize(width: h / 2, height: h / 2))
-        path.addRoundedRect(in: rightRect, cornerSize: CGSize(width: h / 2, height: h / 2))
+        path.addRoundedRect(in: leftRect, cornerSize: CGSize(width: lh / 2, height: lh / 2))
+        path.addRoundedRect(in: rightRect, cornerSize: CGSize(width: rh / 2, height: rh / 2))
 
-        // Concave liquid bridge smoothly joining the two ovals
-        let anchorOffset = min(halfW * 0.34, 24)
-        let lx = leftRect.maxX - anchorOffset
-        let rx = rightRect.minX + anchorOffset
-        let topY = r.minY + h * 0.04
-        let botY = r.maxY - h * 0.04
-        let neckPinch = h * 0.25
+        // Concave liquid bridge smoothly joining left & right ovals of possibly different heights
+        let lOffset = min(lw * 0.34, 22)
+        let rOffset = min(rw * 0.34, 22)
+        let lx = leftRect.maxX - lOffset
+        let rx = rightRect.minX + rOffset
+        let midX = (leftRect.maxX + rightRect.minX) / 2
+        let minH = min(lh, rh)
+
+        let lTopY = leftRect.minY + lh * 0.06
+        let rTopY = rightRect.minY + rh * 0.06
+        let lBotY = leftRect.maxY - lh * 0.06
+        let rBotY = rightRect.maxY - rh * 0.06
+
+        let avgTopY = (lTopY + rTopY) / 2
+        let avgBotY = (lBotY + rBotY) / 2
+        let pinch = minH * 0.22
 
         var bridge = Path()
-        bridge.move(to: CGPoint(x: lx, y: topY))
+        bridge.move(to: CGPoint(x: lx, y: lTopY))
         bridge.addQuadCurve(
-            to: CGPoint(x: rx, y: topY),
-            control: CGPoint(x: midX, y: r.minY + neckPinch)
+            to: CGPoint(x: rx, y: rTopY),
+            control: CGPoint(x: midX, y: avgTopY + pinch)
         )
-        bridge.addLine(to: CGPoint(x: rx, y: botY))
+        bridge.addLine(to: CGPoint(x: rx, y: rBotY))
         bridge.addQuadCurve(
-            to: CGPoint(x: lx, y: botY),
-            control: CGPoint(x: midX, y: r.maxY - neckPinch)
+            to: CGPoint(x: lx, y: lBotY),
+            control: CGPoint(x: midX, y: avgBotY - pinch)
         )
         bridge.closeSubpath()
         path.addPath(bridge)
@@ -188,12 +235,16 @@ struct MetaballPairShape: InsettableShape {
     }
 }
 
-/// Interactive single or fused-pair cluster of big oval Liquid Glass droplets.
+/// Interactive single or fused-pair cluster of Liquid Glass droplets scaled by deadline urgency.
 struct HomeworkDropletCluster: View {
     let items: [HomeworkItem]
     let accent: Color
     let onToggleDone: (HomeworkItem) -> Void
     let onTrash: (HomeworkItem) -> Void
+
+    private let pairGap: CGFloat = 16
+    private let itemSpacing: CGFloat = 10
+    private let maxRowWidth: CGFloat = 352
 
     private enum ClusterNode: Identifiable {
         case single(HomeworkItem)
@@ -206,16 +257,20 @@ struct HomeworkDropletCluster: View {
             }
         }
 
-        var slots: Int {
+        func width(pairGap: CGFloat) -> CGFloat {
             switch self {
-            case .single: return 1
-            case .pair: return 2
+            case .single(let a):
+                return HomeworkDaysLabel.bubbleSize(for: a).width
+            case .pair(let a, let b):
+                return HomeworkDaysLabel.bubbleSize(for: a).width
+                    + pairGap
+                    + HomeworkDaysLabel.bubbleSize(for: b).width
             }
         }
     }
 
     private var nodes: [ClusterNode] {
-        // Preserve subject grouping so multiple assignments of the same subject fuse together.
+        // Group same subject together so pairs fuse into liquid metaballs; sort urgent groups first.
         var order: [String] = []
         var bySubject: [String: [HomeworkItem]] = [:]
         for item in items {
@@ -246,15 +301,18 @@ struct HomeworkDropletCluster: View {
     private var rows: [[ClusterNode]] {
         var result: [[ClusterNode]] = []
         var current: [ClusterNode] = []
-        var used = 0
+        var usedWidth: CGFloat = 0
         for node in nodes {
-            if used + node.slots > 3 && !current.isEmpty {
+            let w = node.width(pairGap: pairGap)
+            let needed = current.isEmpty ? w : (usedWidth + itemSpacing + w)
+            if needed > maxRowWidth && !current.isEmpty {
                 result.append(current)
-                current = []
-                used = 0
+                current = [node]
+                usedWidth = w
+            } else {
+                current.append(node)
+                usedWidth = needed
             }
-            current.append(node)
-            used += node.slots
         }
         if !current.isEmpty {
             result.append(current)
@@ -280,7 +338,7 @@ struct HomeworkDropletCluster: View {
             AdaptiveGlassContainer(spacing: 12) {
                 VStack(spacing: 10) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        HStack(spacing: 10) {
+                        HStack(alignment: .center, spacing: itemSpacing) {
                             Spacer(minLength: 0)
                             ForEach(row) { node in
                                 switch node {
@@ -299,11 +357,12 @@ struct HomeworkDropletCluster: View {
     }
 
     private func singleBlob(_ item: HomeworkItem) -> some View {
-        blobContent(item)
-            .frame(width: 102, height: 66)
+        let size = HomeworkDaysLabel.bubbleSize(for: item)
+        return blobContent(item, size: size)
+            .frame(width: size.width, height: size.height)
             .liquidGlass(
                 in: Capsule(),
-                tint: item.isDone ? Color.green.opacity(0.24) : accent.opacity(0.14),
+                tint: HomeworkDaysLabel.tint(for: item, accent: accent),
                 interactive: true
             )
             .contentShape(Capsule())
@@ -320,14 +379,21 @@ struct HomeworkDropletCluster: View {
     }
 
     private func fusedPairBlob(_ first: HomeworkItem, _ second: HomeworkItem) -> some View {
-        let gap: CGFloat = 16
-        let halfW: CGFloat = 100
-        let height: CGFloat = 66
-        let allDone = first.isDone && second.isDone
+        let s1 = HomeworkDaysLabel.bubbleSize(for: first)
+        let s2 = HomeworkDaysLabel.bubbleSize(for: second)
+        let maxH = max(s1.height, s2.height)
+        let urgentItem: HomeworkItem = {
+            let d1 = HomeworkDaysLabel.daysUntil(first.dueDate) ?? 99
+            let d2 = HomeworkDaysLabel.daysUntil(second.dueDate) ?? 99
+            if first.isDone && second.isDone { return first }
+            if first.isDone { return second }
+            if second.isDone { return first }
+            return d1 <= d2 ? first : second
+        }()
 
-        return HStack(spacing: gap) {
-            blobContent(first)
-                .frame(width: halfW, height: height)
+        return HStack(alignment: .center, spacing: pairGap) {
+            blobContent(first, size: s1)
+                .frame(width: s1.width, height: s1.height)
                 .contentShape(Capsule())
                 .onTapGesture {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
@@ -340,8 +406,8 @@ struct HomeworkDropletCluster: View {
                     blobPreview(for: first)
                 }
 
-            blobContent(second)
-                .frame(width: halfW, height: height)
+            blobContent(second, size: s2)
+                .frame(width: s2.width, height: s2.height)
                 .contentShape(Capsule())
                 .onTapGesture {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
@@ -354,36 +420,48 @@ struct HomeworkDropletCluster: View {
                     blobPreview(for: second)
                 }
         }
-        .frame(width: halfW * 2 + gap, height: height)
+        .frame(width: s1.width + pairGap + s2.width, height: maxH)
         .liquidGlass(
-            in: MetaballPairShape(gap: gap),
-            tint: allDone ? Color.green.opacity(0.24) : accent.opacity(0.18),
+            in: MetaballPairShape(leftSize: s1, rightSize: s2, gap: pairGap),
+            tint: HomeworkDaysLabel.tint(for: urgentItem, accent: accent),
             interactive: true
         )
     }
 
-    private func blobContent(_ item: HomeworkItem) -> some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 4) {
+    private func blobContent(_ item: HomeworkItem, size: CGSize) -> some View {
+        let isBig = size.height >= 70
+        let isSmall = size.height <= 56
+        let titleFont: Font = isBig ? .title3.weight(.bold) : (isSmall ? .subheadline.weight(.bold) : .headline.weight(.bold))
+        let subFont: Font = isBig ? .caption.weight(.semibold) : .caption2.weight(.semibold)
+        let days = HomeworkDaysLabel.daysUntil(item.dueDate)
+        let subColor: Color = {
+            if item.isDone { return .green }
+            if let d = days, d < 0 { return .red }
+            if d == 0 { return .orange }
+            return .secondary
+        }()
+
+        return VStack(spacing: isBig ? 3 : 2) {
+            HStack(spacing: 3) {
                 Text(item.shortSubject)
-                    .font(.headline.weight(.bold))
+                    .font(titleFont)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
                     .strikethrough(item.isDone, color: .secondary)
                     .foregroundStyle(item.isDone ? .secondary : .primary)
 
                 if !item.attachments.isEmpty {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: isSmall ? 8 : 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
             }
 
             Text(item.isDone ? "готово" : HomeworkDaysLabel.text(for: item.dueDate))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(item.isDone ? Color.green : .secondary)
+                .font(subFont)
+                .foregroundStyle(subColor)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
     }
 
     @ViewBuilder

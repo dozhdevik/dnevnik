@@ -4,6 +4,7 @@ struct BellsEditorView: View {
     @EnvironmentObject private var store: DiaryStore
     @State private var selectedWeekday = 1 // 1=Mon ... 7=Sun
     @State private var slots: [BellSlot] = []
+    @State private var syncedBanner: String?
 
     private let dayNames = [(1, "Пн"), (2, "Вт"), (3, "Ср"), (4, "Чт"), (5, "Пт"), (6, "Сб")]
 
@@ -59,11 +60,27 @@ struct BellsEditorView: View {
                 }
 
                 Section {
+                    Button {
+                        let count = store.syncBellsFromLessons(overwriteManual: true)
+                        slots = store.bellSlots(for: selectedWeekday)
+                        syncedBanner = count > 0
+                            ? "Обновлено дней из «Моей школы»: \(count)"
+                            : "В расписании пока нет времени уроков"
+                    } label: {
+                        Label("Подтянуть из расписания «Моей школы»", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    if let syncedBanner {
+                        Text(syncedBanner)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Button("Сбросить к стандартным звонкам") {
                         store.resetBellSlots(for: selectedWeekday)
                         slots = store.bellSlots(for: selectedWeekday)
                     }
                     .foregroundStyle(.orange)
+                } footer: {
+                    Text("Звонки автоматически подтягиваются из времени уроков (student_lessons) при каждой синхронизации с «Моей школой».")
                 }
             }
             .scrollContentBackground(.hidden)
