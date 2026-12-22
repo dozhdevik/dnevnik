@@ -41,8 +41,10 @@ actor EpguClient {
         let first = try await raw(method: method, path: path, body: body)
         // 3.1 fix: refresh on 401, 403, 419, and 440
         if [401, 403, 419, 440].contains(first.statusCode) {
-            if await EpguAuth.refreshSession(&session) {
-                onSessionUpdated(session)
+            var updatedSession = session
+            if await EpguAuth.refreshSession(&updatedSession) {
+                session = updatedSession
+                onSessionUpdated(updatedSession)
                 return try await raw(method: method, path: path, body: body)
             }
         }
