@@ -6,6 +6,8 @@ struct ScheduleView: View {
     @State private var selectedDate: Date = DateUtils.startOfDay(Date())
     @State private var selectedLesson: LessonItem?
     @State private var showAddHW = false
+    @State private var showAddExtra = false
+    @State private var editingExtra: ExtraLesson?
     @State private var now: Date = Date()
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -15,7 +17,10 @@ struct ScheduleView: View {
     }
 
     private var weekDays: [Date] {
-        (0..<6).map { DateUtils.addingDays($0, to: weekMonday) }
+        let sunday = DateUtils.addingDays(6, to: weekMonday)
+        let showSunday = DateUtils.isoWeekday(selectedDate) == 7 || !store.lessons(for: sunday).isEmpty
+        let count = showSunday ? 7 : 6
+        return (0..<count).map { DateUtils.addingDays($0, to: weekMonday) }
     }
 
     private var dayLessons: [LessonItem] {
@@ -58,7 +63,10 @@ struct ScheduleView: View {
                                             lesson: lesson,
                                             linkedHomework: store.homework(for: lesson),
                                             bells: store.bellSlots(for: DateUtils.isoWeekday(selectedDate)),
-                                            focus: isFocused ? todayFocus : nil
+                                            focus: isFocused ? todayFocus : nil,
+                                            onEditExtra: { extra in
+                                                editingExtra = extra
+                                            }
                                         )
                                         .onTapGesture {
                                             selectedLesson = lesson
@@ -92,8 +100,17 @@ struct ScheduleView: View {
                     .opacity(DateUtils.isSameDay(selectedDate, Date()) ? 0.45 : 1)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showAddHW = true
+                    Menu {
+                        Button {
+                            showAddExtra = true
+                        } label: {
+                            Label("Внешкольный урок", systemImage: "sparkles")
+                        }
+                        Button {
+                            showAddHW = true
+                        } label: {
+                            Label("Домашнее задание", systemImage: "text.badge.plus")
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -118,6 +135,14 @@ struct ScheduleView: View {
             }
             .sheet(isPresented: $showAddHW) {
                 AddHomeworkSheet(defaultDate: selectedDate)
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showAddExtra) {
+                AddEditExtraLessonSheet(defaultDate: selectedDate)
+                    .environmentObject(store)
+            }
+            .sheet(item: $editingExtra) { extra in
+                AddEditExtraLessonSheet(editing: extra)
                     .environmentObject(store)
             }
         }
@@ -270,6 +295,14 @@ struct ScheduleView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            Button {
+                showAddExtra = true
+            } label: {
+                Label("Добавить внешкольный урок", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .glassButtonStyle()
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .padding(32)
@@ -283,9 +316,11 @@ private struct LessonGlassCard: View {
     let linkedHomework: [HomeworkItem]
     let bells: [BellSlot]
     let focus: DiaryStore.LessonFocus?
+    var onEditExtra: ((ExtraLesson) -> Void)? = nil
 
     private var isHighlighted: Bool { focus != nil }
     private var isCurrent: Bool { focus?.kind == .current }
+    private var extraColor: Color { store.accent == .indigo ? .teal : .indigo }
 
     private var displayTime: (String, String) {
         if !lesson.startTime.isEmpty {
@@ -337,14 +372,25 @@ private struct LessonGlassCard: View {
             HStack(alignment: .top, spacing: 12) {
                 // Number & Bell time
                 VStack(spacing: 2) {
-                    Text("\(lesson.number)")
-                        .font((isHighlighted ? Font.title3 : Font.subheadline).weight(.bold))
-                        .foregroundStyle(lesson.isCancelled ? .secondary : (isCurrent ? store.accent.color : (isHighlighted ? .orange : store.accent.color)))
-                        .frame(width: isHighlighted ? 36 : 28, height: isHighlighted ? 36 : 28)
-                        .liquidGlass(
-                            in: Circle(),
-                            tint: (lesson.isCancelled ? Color.gray : (isHighlighted ? (isCurrent ? store.accent.color : .orange) : store.accent.color)).opacity(isHighlighted ? 0.28 : 0.18)
-                        )
+                    if lesson.isExtra {
+                        Image(systemName: "sparkles")
+                            .font((isHighlighted ? Font.body : Font.caption).weight(.bold))
+                            .foregroundStyle(isCurrent ? store.accent.color : (isHighlighted ? .orange : extraColor))
+                            .frame(width: isHighlighted ? 36 : 28, height: isHighlighted ? 36 : 28)
+                            .liquidGlass(
+                                in: Circle(),
+                                tint: (isHighlighted ? (isCurrent ? store.accent.color : .orange) : extraColor).opacity(isHighlighted ? 0.28 : 0.20)
+                            )
+                    } else {
+                        Text("\(lesson.number)")
+                            .font((isHighlighted ? Font.title3 : Font.subheadline).weight(.bold))
+                            .foregroundStyle(lesson.isCancelled ? .secondary : (isCurrent ? store.accent.color : (isHighlighted ? .orange : store.accent.color)))
+                            .frame(width: isHighlighted ? 36 : 28, height: isHighlighted ? 36 : 28)
+                            .liquidGlass(
+                                in: Circle(),
+                                tint: (lesson.isCancelled ? Color.gray : (isHighlighted ? (isCurrent ? store.accent.color : .orange) : store.accent.color)).opacity(isHighlighted ? 0.28 : 0.18)
+                            )
+                    }
                     if !isHighlighted {
                         Text(displayTime.0)
                             .font(.caption2.weight(.semibold).monospacedDigit())
@@ -367,6 +413,14 @@ private struct LessonGlassCard: View {
                             .foregroundStyle(lesson.isCancelled ? .secondary : .primary)
                             .lineLimit(2)
 
+                        if lesson.isExtra {
+                            Text("Внешкол.")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(extraColor.opacity(0.2), in: Capsule())
+                                .foregroundStyle(extraColor)
+                        }
                         if lesson.isReplaced {
                             Text("Замена")
                                 .font(.caption2.weight(.bold))
@@ -465,6 +519,18 @@ private struct LessonGlassCard: View {
         )
         // Also allow long-pressing the entire lesson card to peek at homework!
         .contextMenu {
+            if lesson.isExtra, let extra = store.extraLesson(withId: lesson.extraLessonId) {
+                Button {
+                    onEditExtra?(extra)
+                } label: {
+                    Label("Изменить", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    store.removeExtraLesson(id: extra.id)
+                } label: {
+                    Label("Удалить", systemImage: "trash")
+                }
+            }
             if hasHW {
                 if let hw = primaryHW {
                     Button {
@@ -476,7 +542,7 @@ private struct LessonGlassCard: View {
                 Button {
                     UIPasteboard.general.string = effectiveHWText
                 } label: {
-                    Label("Скопировать ДЗ", systemImage: "doc.on.doc")
+                    Label(lesson.isExtra ? "Скопировать заметку" : "Скопировать ДЗ", systemImage: "doc.on.doc")
                 }
             }
             Button {
@@ -505,7 +571,21 @@ private struct LessonDetailSheet: View {
     let lesson: LessonItem
     let date: Date
 
-    private var linkedHW: [HomeworkItem] { store.homework(for: lesson) }
+    @State private var editingExtra: ExtraLesson?
+    @State private var showDeleteConfirm = false
+
+    private var currentLesson: LessonItem {
+        if lesson.isExtra, let extra = store.extraLesson(withId: lesson.extraLessonId) {
+            return extra.toLessonItem(for: date)
+        }
+        return lesson
+    }
+
+    private var linkedHW: [HomeworkItem] { store.homework(for: currentLesson) }
+    private var extraModel: ExtraLesson? {
+        currentLesson.isExtra ? store.extraLesson(withId: currentLesson.extraLessonId) : nil
+    }
+    private var extraColor: Color { store.accent == .indigo ? .teal : .indigo }
 
     var body: some View {
         NavigationStack {
@@ -514,23 +594,41 @@ private struct LessonDetailSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(lesson.subject)
-                                .font(.title2.weight(.bold))
+                            HStack(alignment: .center, spacing: 8) {
+                                Text(currentLesson.subject)
+                                    .font(.title2.weight(.bold))
+                                if currentLesson.isExtra {
+                                    Text("Внешкол.")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(extraColor.opacity(0.2), in: Capsule())
+                                        .foregroundStyle(extraColor)
+                                }
+                            }
                             HStack(spacing: 12) {
                                 Label(DateUtils.dayTitle(date), systemImage: "calendar")
-                                if !lesson.startTime.isEmpty {
-                                    Label("\(lesson.startTime)–\(lesson.endTime)", systemImage: "clock")
+                                if !currentLesson.startTime.isEmpty {
+                                    Label("\(currentLesson.startTime)–\(currentLesson.endTime)", systemImage: "clock")
                                 }
                             }
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            if !lesson.room.isEmpty {
-                                Label("Кабинет: \(lesson.room)", systemImage: "mappin.and.ellipse")
+                            if let extra = extraModel, extra.isRecurring {
+                                Label(extra.scheduleSummary, systemImage: "repeat")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
-                            if !lesson.teacher.isEmpty {
-                                Label(lesson.teacher, systemImage: "person")
+                            if !currentLesson.room.isEmpty {
+                                Label(
+                                    currentLesson.isExtra ? currentLesson.room : "Кабинет: \(currentLesson.room)",
+                                    systemImage: currentLesson.isDistant ? "video" : "mappin.and.ellipse"
+                                )
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !currentLesson.teacher.isEmpty {
+                                Label(currentLesson.teacher, systemImage: "person")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
@@ -541,9 +639,12 @@ private struct LessonDetailSheet: View {
 
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Label("Домашнее задание", systemImage: "drop.fill")
+                                Label(
+                                    currentLesson.isExtra ? "Заметка" : "Домашнее задание",
+                                    systemImage: currentLesson.isExtra ? "note.text" : "drop.fill"
+                                )
                                     .font(.headline)
-                                    .foregroundStyle(store.accent.color)
+                                    .foregroundStyle(currentLesson.isExtra ? extraColor : store.accent.color)
                                 Spacer()
                                 if let hw = linkedHW.first {
                                     Button(hw.isDone ? "Сделано" : "Отметить") {
@@ -554,13 +655,13 @@ private struct LessonDetailSheet: View {
                                 }
                             }
                             let text = linkedHW.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
-                            let display = text.isEmpty ? lesson.homeworkText : text
-                            Text(display.isEmpty ? "На этот урок ничего не задано." : display)
+                            let display = text.isEmpty ? currentLesson.homeworkText : text
+                            Text(display.isEmpty ? (currentLesson.isExtra ? "Заметок нет." : "На этот урок ничего не задано.") : display)
                                 .font(.body)
                                 .textSelection(.enabled)
                                 .foregroundStyle(display.isEmpty ? .secondary : .primary)
 
-                            let allAtts = lesson.attachments + linkedHW.flatMap(\.attachments)
+                            let allAtts = currentLesson.attachments + linkedHW.flatMap(\.attachments)
                             if !allAtts.isEmpty {
                                 Divider()
                                 ForEach(allAtts) { att in
@@ -585,12 +686,12 @@ private struct LessonDetailSheet: View {
                         .padding(18)
                         .liquidGlassCard(cornerRadius: 24)
 
-                        if !lesson.marks.isEmpty {
+                        if !currentLesson.marks.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Label("Оценки за урок", systemImage: "star.fill")
                                     .font(.headline)
                                 HStack(spacing: 10) {
-                                    ForEach(lesson.marks) { mark in
+                                    ForEach(currentLesson.marks) { mark in
                                         HStack(spacing: 8) {
                                             GradeDroplet(value: mark.value, weight: mark.weight, scale: store.gradeScale, size: 40)
                                             if !mark.workKind.isEmpty || !mark.comment.isEmpty {
@@ -611,15 +712,54 @@ private struct LessonDetailSheet: View {
                             .padding(18)
                             .liquidGlassCard(cornerRadius: 24)
                         }
+
+                        if let extra = extraModel {
+                            HStack(spacing: 12) {
+                                Button {
+                                    editingExtra = extra
+                                } label: {
+                                    Label("Изменить", systemImage: "pencil")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .glassButtonStyle()
+
+                                Button(role: .destructive) {
+                                    showDeleteConfirm = true
+                                } label: {
+                                    Label("Удалить", systemImage: "trash")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .glassButtonStyle()
+                            }
+                        }
                     }
                     .padding(16)
                 }
             }
-            .navigationTitle("Урок \(lesson.number)")
+            .navigationTitle(currentLesson.isExtra ? "Внешкольный урок" : "Урок \(currentLesson.number)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") { dismiss() }
+                }
+            }
+            .sheet(item: $editingExtra) { extra in
+                AddEditExtraLessonSheet(editing: extra) {
+                    dismiss()
+                }
+                .environmentObject(store)
+            }
+            .confirmationDialog("Удалить внешкольный урок?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("Удалить", role: .destructive) {
+                    if let extra = extraModel {
+                        store.removeExtraLesson(id: extra.id)
+                    }
+                    dismiss()
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                if extraModel?.isRecurring == true {
+                    Text("Занятие будет удалено из всех дней недели.")
                 }
             }
         }

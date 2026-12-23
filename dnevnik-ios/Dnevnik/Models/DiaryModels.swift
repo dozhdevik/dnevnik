@@ -38,6 +38,73 @@ struct LessonItem: Identifiable, Codable, Hashable {
     let attachments: [AttachmentItem]
     let marks: [LessonMark]
     var number: Int
+    var isExtra: Bool = false
+    var extraLessonId: String? = nil
+
+    init(
+        id: String,
+        dateISO: String,
+        startTime: String,
+        endTime: String,
+        subject: String,
+        room: String,
+        teacher: String,
+        isDistant: Bool,
+        isCancelled: Bool,
+        isReplaced: Bool,
+        homeworkText: String,
+        homeworkId: String?,
+        attachments: [AttachmentItem],
+        marks: [LessonMark],
+        number: Int,
+        isExtra: Bool = false,
+        extraLessonId: String? = nil
+    ) {
+        self.id = id
+        self.dateISO = dateISO
+        self.startTime = startTime
+        self.endTime = endTime
+        self.subject = subject
+        self.room = room
+        self.teacher = teacher
+        self.isDistant = isDistant
+        self.isCancelled = isCancelled
+        self.isReplaced = isReplaced
+        self.homeworkText = homeworkText
+        self.homeworkId = homeworkId
+        self.attachments = attachments
+        self.marks = marks
+        self.number = number
+        self.isExtra = isExtra
+        self.extraLessonId = extraLessonId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, dateISO, startTime, endTime, subject, room, teacher
+        case isDistant, isCancelled, isReplaced, homeworkText, homeworkId
+        case attachments, marks, number, isExtra, extraLessonId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        dateISO = try c.decode(String.self, forKey: .dateISO)
+        startTime = try c.decode(String.self, forKey: .startTime)
+        endTime = try c.decode(String.self, forKey: .endTime)
+        subject = try c.decode(String.self, forKey: .subject)
+        room = try c.decode(String.self, forKey: .room)
+        teacher = try c.decode(String.self, forKey: .teacher)
+        isDistant = try c.decode(Bool.self, forKey: .isDistant)
+        isCancelled = try c.decode(Bool.self, forKey: .isCancelled)
+        isReplaced = try c.decode(Bool.self, forKey: .isReplaced)
+        homeworkText = try c.decode(String.self, forKey: .homeworkText)
+        homeworkId = try c.decodeIfPresent(String.self, forKey: .homeworkId)
+        attachments = try c.decodeIfPresent([AttachmentItem].self, forKey: .attachments) ?? []
+        marks = try c.decodeIfPresent([LessonMark].self, forKey: .marks) ?? []
+        number = try c.decode(Int.self, forKey: .number)
+        isExtra = try c.decodeIfPresent(Bool.self, forKey: .isExtra) ?? false
+        extraLessonId = try c.decodeIfPresent(String.self, forKey: .extraLessonId)
+    }
 
     var shortSubject: String {
         SubjectAliases.short(subject)
@@ -45,6 +112,99 @@ struct LessonItem: Identifiable, Codable, Hashable {
 
     var date: Date? {
         DateUtils.parseDate(dateISO)
+    }
+}
+
+struct ExtraLesson: Identifiable, Codable, Hashable {
+    var id: String
+    var title: String
+    var location: String
+    var teacher: String
+    var note: String
+    var startTime: String
+    var endTime: String
+    var isDistant: Bool
+    var isRecurring: Bool
+    var weekdays: Set<Int> // ISO weekdays: 1 = Mon ... 7 = Sun
+    var dateISO: String    // Used when isRecurring == false
+
+    init(
+        id: String = "extra_\(UUID().uuidString)",
+        title: String,
+        location: String = "",
+        teacher: String = "",
+        note: String = "",
+        startTime: String,
+        endTime: String,
+        isDistant: Bool = false,
+        isRecurring: Bool = true,
+        weekdays: Set<Int> = [],
+        dateISO: String = DateUtils.isoString(Date())
+    ) {
+        self.id = id
+        self.title = title
+        self.location = location
+        self.teacher = teacher
+        self.note = note
+        self.startTime = startTime
+        self.endTime = endTime
+        self.isDistant = isDistant
+        self.isRecurring = isRecurring
+        self.weekdays = weekdays
+        self.dateISO = dateISO
+    }
+
+    func occurs(on date: Date) -> Bool {
+        if isRecurring {
+            return weekdays.contains(DateUtils.isoWeekday(date))
+        }
+        return dateISO == DateUtils.isoString(date)
+    }
+
+    func toLessonItem(for date: Date) -> LessonItem {
+        let iso = DateUtils.isoString(date)
+        let displayRoom = location.isEmpty ? (isDistant ? "Онлайн" : "") : location
+        return LessonItem(
+            id: "\(id)_\(iso)",
+            dateISO: iso,
+            startTime: startTime,
+            endTime: endTime,
+            subject: title,
+            room: displayRoom,
+            teacher: teacher,
+            isDistant: isDistant,
+            isCancelled: false,
+            isReplaced: false,
+            homeworkText: note,
+            homeworkId: nil,
+            attachments: [],
+            marks: [],
+            number: 0,
+            isExtra: true,
+            extraLessonId: id
+        )
+    }
+
+    var scheduleSummary: String {
+        let timeText = endTime.isEmpty ? startTime : "\(startTime)–\(endTime)"
+        if isRecurring {
+            let names = ["", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+            let sorted = weekdays.sorted().filter { (1...7).contains($0) }
+            let daysText: String
+            if sorted.count == 7 {
+                daysText = "Каждый день"
+            } else if sorted == [1, 2, 3, 4, 5] {
+                daysText = "Будни"
+            } else if sorted == [6, 7] {
+                daysText = "Выходные"
+            } else {
+                daysText = sorted.map { names[$0] }.joined(separator: ", ")
+            }
+            return daysText.isEmpty ? timeText : "\(daysText) · \(timeText)"
+        } else if let d = DateUtils.parseDate(dateISO) {
+            return "\(DateUtils.ruShortDateFormatter.string(from: d)) · \(timeText)"
+        }
+        return timeText
     }
 }
 

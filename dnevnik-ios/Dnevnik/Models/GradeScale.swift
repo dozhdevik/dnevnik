@@ -160,6 +160,12 @@ enum GradeScale: Int, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Targets shown in "Сколько нужно до цели", omitting the guaranteed minimum forecast (e.g. "2" on a 5-point scale).
+    var goalTargets: [Int] {
+        let lo = (self == .five) ? 2 : minValue
+        return steps.prefix(4).filter { isInverted ? $0 < maxValue : $0 > lo }
+    }
+
     func formatAverage(_ average: Double) -> String {
         guard average > 0 else { return "—" }
         let fmt = self == .hundred ? "%.1f" : "%.2f"

@@ -50,6 +50,7 @@ private struct PersistedState: Codable {
     var manualGrades: [String: [GradeEntry]]
     var bellsByWeekday: [Int: [BellSlot]]
     var customHolidays: [HolidaySpan]
+    var extraLessons: [ExtraLesson] = []
     var lastSync: Date?
     var gradeScaleRaw: Int
     var schoolYearSystemRaw: Int
@@ -61,6 +62,42 @@ private struct PersistedState: Codable {
     var hwReminderHour: Int
     var hwReminderMinute: Int
     var isDemoData: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case profile, lessons, homework, grades, doneHomeworkIDs, deletedHomeworkIDs
+        case manualHomework, manualGrades, bellsByWeekday, customHolidays, extraLessons
+        case lastSync, gradeScaleRaw, schoolYearSystemRaw, strictRounding
+        case accentRaw, appearanceRaw, showGradeDroplets
+        case hwReminderEnabled, hwReminderHour, hwReminderMinute, isDemoData
+    }
+}
+
+extension PersistedState {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profile = try c.decodeIfPresent(SchoolProfile.self, forKey: .profile)
+        lessons = try c.decodeIfPresent([LessonItem].self, forKey: .lessons) ?? []
+        homework = try c.decodeIfPresent([HomeworkItem].self, forKey: .homework) ?? []
+        grades = try c.decodeIfPresent([SubjectGrades].self, forKey: .grades) ?? []
+        doneHomeworkIDs = try c.decodeIfPresent(Set<String>.self, forKey: .doneHomeworkIDs) ?? []
+        deletedHomeworkIDs = try c.decodeIfPresent(Set<String>.self, forKey: .deletedHomeworkIDs) ?? []
+        manualHomework = try c.decodeIfPresent([HomeworkItem].self, forKey: .manualHomework) ?? []
+        manualGrades = try c.decodeIfPresent([String: [GradeEntry]].self, forKey: .manualGrades) ?? [:]
+        bellsByWeekday = try c.decodeIfPresent([Int: [BellSlot]].self, forKey: .bellsByWeekday) ?? [:]
+        customHolidays = try c.decodeIfPresent([HolidaySpan].self, forKey: .customHolidays) ?? []
+        extraLessons = try c.decodeIfPresent([ExtraLesson].self, forKey: .extraLessons) ?? []
+        lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+        gradeScaleRaw = try c.decodeIfPresent(Int.self, forKey: .gradeScaleRaw) ?? GradeScale.five.rawValue
+        schoolYearSystemRaw = try c.decodeIfPresent(Int.self, forKey: .schoolYearSystemRaw) ?? SchoolYearSystem.quarters.rawValue
+        strictRounding = try c.decodeIfPresent(Bool.self, forKey: .strictRounding) ?? false
+        accentRaw = try c.decodeIfPresent(String.self, forKey: .accentRaw) ?? AppAccent.ocean.rawValue
+        appearanceRaw = try c.decodeIfPresent(String.self, forKey: .appearanceRaw) ?? AppAppearance.system.rawValue
+        showGradeDroplets = try c.decodeIfPresent(Bool.self, forKey: .showGradeDroplets) ?? true
+        hwReminderEnabled = try c.decodeIfPresent(Bool.self, forKey: .hwReminderEnabled) ?? false
+        hwReminderHour = try c.decodeIfPresent(Int.self, forKey: .hwReminderHour) ?? 18
+        hwReminderMinute = try c.decodeIfPresent(Int.self, forKey: .hwReminderMinute) ?? 0
+        isDemoData = try c.decodeIfPresent(Bool.self, forKey: .isDemoData) ?? false
+    }
 }
 
 @MainActor
@@ -75,6 +112,7 @@ final class DiaryStore: ObservableObject {
     @Published var manualGrades: [String: [GradeEntry]] = [:]
     @Published var bellsByWeekday: [Int: [BellSlot]] = [:]
     @Published var customHolidays: [HolidaySpan] = []
+    @Published var extraLessons: [ExtraLesson] = []
 
     @Published var gradeScale: GradeScale = .five { didSet { save() } }
     @Published var schoolYearSystem: SchoolYearSystem = .quarters { didSet { save() } }
@@ -165,13 +203,26 @@ final class DiaryStore: ObservableObject {
 
     func lessons(for date: Date) -> [LessonItem] {
         let iso = DateUtils.isoString(date)
-        return lessons.filter { $0.dateISO == iso }.sorted {
-            if $0.number != $1.number { return $0.number < $1.number }
-            return $0.startTime < $1.startTime
+        let school = lessons.filter { $0.dateISO == iso }
+        let extra = extraLessons.filter { $0.occurs(on: date) }.map { $0.toLessonItem(for: date) }
+        return (school + extra).sorted { a, b in
+            let aStart = lessonTimeRange(a, date: date)?.start
+            let bStart = lessonTimeRange(b, date: date)?.start
+            if let aS = aStart, let bS = bStart, aS != bS {
+                return aS < bS
+            }
+            if a.isExtra != b.isExtra {
+                return !a.isExtra
+            }
+            if a.number != b.number {
+                return a.number < b.number
+            }
+            return a.subject.localizedCaseInsensitiveCompare(b.subject) == .orderedAscending
         }
     }
 
     func homework(for lesson: LessonItem) -> [HomeworkItem] {
+        if lesson.isExtra { return [] }
         let byId = activeHomework.filter { !$0.lessonId.isEmpty && $0.lessonId == lesson.id }
         if !byId.isEmpty { return byId }
         return activeHomework.filter {
@@ -324,6 +375,34 @@ final class DiaryStore: ObservableObject {
 
     func removeCustomHoliday(id: String) {
         customHolidays.removeAll { $0.id == id }
+        save()
+    }
+
+    // MARK: - Extracurricular Lessons
+
+    func extraLesson(withId id: String?) -> ExtraLesson? {
+        guard let id else { return nil }
+        return extraLessons.first { $0.id == id }
+    }
+
+    func addExtraLesson(_ lesson: ExtraLesson) {
+        extraLessons.append(lesson)
+        extraLessons.sort { ($0.startTime, $0.title) < ($1.startTime, $1.title) }
+        save()
+    }
+
+    func updateExtraLesson(_ lesson: ExtraLesson) {
+        guard let idx = extraLessons.firstIndex(where: { $0.id == lesson.id }) else {
+            addExtraLesson(lesson)
+            return
+        }
+        extraLessons[idx] = lesson
+        extraLessons.sort { ($0.startTime, $0.title) < ($1.startTime, $1.title) }
+        save()
+    }
+
+    func removeExtraLesson(id: String) {
+        extraLessons.removeAll { $0.id == id }
         save()
     }
 
@@ -560,6 +639,7 @@ final class DiaryStore: ObservableObject {
             manualGrades: manualGrades,
             bellsByWeekday: bellsByWeekday,
             customHolidays: customHolidays,
+            extraLessons: extraLessons,
             lastSync: lastSync,
             gradeScaleRaw: gradeScale.rawValue,
             schoolYearSystemRaw: schoolYearSystem.rawValue,
@@ -592,6 +672,7 @@ final class DiaryStore: ObservableObject {
         manualGrades = state.manualGrades
         bellsByWeekday = state.bellsByWeekday
         customHolidays = state.customHolidays
+        extraLessons = state.extraLessons
         lastSync = state.lastSync
         gradeScale = GradeScale(rawValue: state.gradeScaleRaw) ?? .five
         schoolYearSystem = SchoolYearSystem(rawValue: state.schoolYearSystemRaw) ?? .quarters

@@ -24,7 +24,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.viktor.dnevnik.epgu</string>
+			<string>t.me.iwndrer.dnevnik.epgu</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>gosuslugi-school</string>

@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum KeychainStore {
-    private static let service = "com.viktor.dnevnik.ios"
+    private static let service = "t.me.iwndrer.dnevnik"
     private static let sessionAccount = "epgu_session_v1"
 
     static func saveSession(_ session: EpguSession) {

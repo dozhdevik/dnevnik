@@ -138,6 +138,19 @@ struct SettingsView: View {
                     // Schedule & Data
                     Section("Расписание и данные") {
                         NavigationLink {
+                            ExtraLessonsEditorView()
+                        } label: {
+                            HStack {
+                                Label("Внешкольные уроки", systemImage: "sparkles")
+                                Spacer()
+                                if !store.extraLessons.isEmpty {
+                                    Text("\(store.extraLessons.count)")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        NavigationLink {
                             BellsEditorView()
                         } label: {
                             Label("Расписание звонков", systemImage: "bell")

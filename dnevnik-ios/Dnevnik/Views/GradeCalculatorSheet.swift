@@ -134,7 +134,7 @@ struct GradeCalculatorSheet: View {
                             Text("Сколько нужно до цели")
                                 .font(.headline)
 
-                            ForEach(store.gradeScale.steps.prefix(4), id: \.self) { target in
+                            ForEach(store.gradeScale.goalTargets, id: \.self) { target in
                                 let needBest = store.gradeScale.countNeeded(
                                     base: allMarks,
                                     target: target,
