@@ -365,14 +365,11 @@ struct HomeworkDropletCluster: View {
         } label: {
             blobContent(item, size: size)
                 .frame(width: size.width, height: size.height)
-                .background {
-                    Color.clear
-                        .liquidGlass(
-                            in: Capsule(),
-                            tint: HomeworkDaysLabel.tint(for: item, accent: accent),
-                            interactive: false
-                        )
-                }
+                .liquidGlass(
+                    in: Capsule(),
+                    tint: HomeworkDaysLabel.tint(for: item, accent: accent),
+                    interactive: false
+                )
         }
         .buttonStyle(DropletPressStyle())
         .contentShape(Capsule())
@@ -433,14 +430,11 @@ struct HomeworkDropletCluster: View {
             }
         }
         .frame(width: s1.width + pairGap + s2.width, height: maxH)
-        .background {
-            Color.clear
-                .liquidGlass(
-                    in: MetaballPairShape(leftSize: s1, rightSize: s2, gap: pairGap),
-                    tint: HomeworkDaysLabel.tint(for: urgentItem, accent: accent),
-                    interactive: false
-                )
-        }
+        .liquidGlass(
+            in: MetaballPairShape(leftSize: s1, rightSize: s2, gap: pairGap),
+            tint: HomeworkDaysLabel.tint(for: urgentItem, accent: accent),
+            interactive: false
+        )
     }
 
     private func blobContent(_ item: HomeworkItem, size: CGSize) -> some View {

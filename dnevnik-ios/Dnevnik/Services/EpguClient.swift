@@ -264,12 +264,27 @@ actor EpguClient {
                     let pStart = String(Self.str(p, "period_start_date").prefix(10))
                     let pEnd = String(Self.str(p, "period_end_date").prefix(10))
                     let numStr = Self.str(p, "period_num")
-                    let desc = Self.str(p, "period_type_description").isEmpty
-                        ? Self.str(p, "period_type_descrioption")
-                        : Self.str(p, "period_type_description")
-                    let title = !desc.isEmpty
-                        ? (numStr.isEmpty ? desc : "\(numStr) \(desc.lowercased())")
-                        : (!numStr.isEmpty ? "\(numStr) период" : "Период")
+                    let rawType = [
+                        Self.str(p, "period_type_code"),
+                        Self.str(p, "period_type_descrioption"),
+                        Self.str(p, "period_type_description"),
+                        Self.str(p, "period_type_value"),
+                    ].first { !$0.isEmpty } ?? ""
+                    let lower = rawType.lowercased()
+                    let title: String
+                    if lower.contains("trimester") || lower.contains("триместр") {
+                        title = numStr.isEmpty ? "Триместр" : "\(numStr) триместр"
+                    } else if lower.contains("quarter") || lower.contains("четв") {
+                        title = numStr.isEmpty ? "Четверть" : "\(numStr) четверть"
+                    } else if lower.contains("half") || lower.contains("semester") || lower.contains("полуг") || lower.contains("семестр") {
+                        title = numStr.isEmpty ? "Полугодие" : "\(numStr) полугодие"
+                    } else if lower.contains("modul") || lower.contains("модул") {
+                        title = numStr.isEmpty ? "Модуль" : "\(numStr) модуль"
+                    } else if !rawType.isEmpty {
+                        title = numStr.isEmpty ? rawType : "\(numStr) \(rawType.lowercased())"
+                    } else {
+                        title = !numStr.isEmpty ? "\(numStr) период" : "Период"
+                    }
                     if !pid.isEmpty {
                         periods.append(ServerPeriod(id: pid, title: title, startISO: pStart, endISO: pEnd))
                     }
@@ -499,101 +514,118 @@ actor EpguClient {
             bySubject[key]?.marks.append(entry)
         }
 
-        for (idx, pm) in (data["student_pmarks"] ?? []).enumerated() {
-            let subj = str(pm, "subject_name")
-            let fact = str(pm, "fact").isEmpty ? markValue(pm, studentId: profile.studentId) : str(pm, "fact")
-            guard !subj.isEmpty, !fact.isEmpty else { continue }
-            let key = ensureSubject(subj)
-            bySubject[key]?.periodMark = fact
+        // Build lookup for period titles & dates from profile
+        var periodOrder: [String: Int] = [:]
+        let sortedPeriods = profile.periods.sorted { $0.startISO < $1.startISO }
+        for (i, sp) in sortedPeriods.enumerated() {
+            periodOrder[sp.id] = i + 1
+        }
 
-            let pid = str(pm, "period_id")
-            let pTitle = periodNames[pid] ?? ""
-            let desc = [
-                str(pm, "period_type_description"),
-                str(pm, "period_type_descrioption"),
-                str(pm, "period_type_code"),
-                str(pm, "period_type_value"),
-                str(pm, "work_kind"),
-                str(pm, "work_name"),
-                pTitle,
+        // In Госуслуги «Моя школа», `student_pmarks` items wrap nested `marks: [...]` arrays!
+        // Support BOTH nested (`pmWrapper["marks"]`) and flat formats for regional compatibility.
+        for (wIdx, pmWrapper) in (data["student_pmarks"] ?? []).enumerated() {
+            let nestedMarks = (pmWrapper["marks"] as? [[String: Any]]) ?? [pmWrapper]
+            let wrapperPid = str(pmWrapper, "period_id")
+            let wrapperNum = Int(str(pmWrapper, "period_num"))
+            let wrapperDesc = [
+                str(pmWrapper, "period_type_description"),
+                str(pmWrapper, "period_type_descrioption"),
+                str(pmWrapper, "period_type_code"),
+                str(pmWrapper, "period_type_value"),
             ].filter { !$0.isEmpty }.joined(separator: " ")
-            let lower = desc.lowercased()
-            let numFromField = Int(str(pm, "period_num"))
-            let numFromText = Self.firstNumber(in: lower)
-            let num = numFromField ?? numFromText
 
-            let kind: FinalMarkKind
-            let prettyTitle: String
-            if lower.contains("огэ") || lower.contains("oge") {
-                kind = .oge
-                prettyTitle = pTitle.isEmpty ? "ОГЭ" : pTitle
-            } else if lower.contains("егэ") || lower.contains("ege") {
-                kind = .ege
-                prettyTitle = pTitle.isEmpty ? "ЕГЭ" : pTitle
-            } else if lower.contains("полугод") || lower.contains("семестр") || lower.contains("half") || lower.contains("semester") {
-                kind = .half
-                prettyTitle = num.map { "\($0) полугодие" } ?? (pTitle.isEmpty ? "Полугодие" : pTitle)
-            } else if lower.contains("триместр") || lower.contains("trimester") {
-                kind = .trimester
-                prettyTitle = num.map { "\($0) триместр" } ?? (pTitle.isEmpty ? "Триместр" : pTitle)
-            } else if lower.contains("модул") || lower.contains("module") {
-                kind = .module
-                prettyTitle = num.map { "\($0) модуль" } ?? (pTitle.isEmpty ? "Модуль" : pTitle)
-            } else if lower.contains("четв") || lower.contains("quarter") {
-                kind = .quarter
-                prettyTitle = num.map { "\($0) четверть" } ?? (pTitle.isEmpty ? "Четверть" : pTitle)
-            } else if lower.contains("год") || lower.contains("year") {
-                kind = .year
-                prettyTitle = "Годовая"
-            } else if lower.contains("экзам") || lower.contains("exam") || lower.contains("итог") || lower.contains("аттест") {
-                kind = .extra
-                prettyTitle = !pTitle.isEmpty ? pTitle : (!str(pm, "work_name").isEmpty ? str(pm, "work_name") : "Доп. оценка")
-            } else if let n = num {
-                kind = .quarter
-                prettyTitle = !pTitle.isEmpty ? pTitle : "\(n) период"
-            } else {
-                kind = .extra
-                prettyTitle = !pTitle.isEmpty ? pTitle : "Итоговая"
+            for (idx, pm) in nestedMarks.enumerated() {
+                let subj = str(pm, "subject_name")
+                let fact = !str(pm, "fact").isEmpty
+                    ? str(pm, "fact")
+                    : (!markValue(pm, studentId: profile.studentId).isEmpty
+                        ? markValue(pm, studentId: profile.studentId)
+                        : str(pm, "final_fact"))
+                guard !subj.isEmpty, !fact.isEmpty else { continue }
+                let key = ensureSubject(subj)
+                bySubject[key]?.periodMark = fact
+
+                let pid = str(pm, "period_id").isEmpty ? wrapperPid : str(pm, "period_id")
+                let pTitle = periodNames[pid] ?? ""
+                let desc = [
+                    str(pm, "period_type_description"),
+                    str(pm, "period_type_descrioption"),
+                    str(pm, "period_type_code"),
+                    str(pm, "period_type_value"),
+                    str(pm, "work_kind"),
+                    str(pm, "work_name"),
+                    pTitle,
+                    wrapperDesc,
+                ].filter { !$0.isEmpty }.joined(separator: " ")
+                let lower = desc.lowercased()
+                let numFromField = Int(str(pm, "period_num")) ?? wrapperNum
+                let numFromText = Self.firstNumber(in: lower)
+                let num = numFromField ?? numFromText ?? periodOrder[pid]
+
+                let kind: FinalMarkKind
+                let prettyTitle: String
+                if lower.contains("огэ") || lower.contains("oge") {
+                    kind = .oge
+                    prettyTitle = pTitle.isEmpty ? "ОГЭ" : pTitle
+                } else if lower.contains("егэ") || lower.contains("ege") {
+                    kind = .ege
+                    prettyTitle = pTitle.isEmpty ? "ЕГЭ" : pTitle
+                } else if lower.contains("полугод") || lower.contains("семестр") || lower.contains("half") || lower.contains("semester") {
+                    kind = .half
+                    prettyTitle = num.map { "\($0) полугодие" } ?? (pTitle.isEmpty ? "Полугодие" : pTitle)
+                } else if lower.contains("триместр") || lower.contains("trimester") {
+                    kind = .trimester
+                    prettyTitle = num.map { "\($0) триместр" } ?? (pTitle.isEmpty ? "Триместр" : pTitle)
+                } else if lower.contains("модул") || lower.contains("module") {
+                    kind = .module
+                    prettyTitle = num.map { "\($0) модуль" } ?? (pTitle.isEmpty ? "Модуль" : pTitle)
+                } else if lower.contains("четв") || lower.contains("quarter") {
+                    kind = .quarter
+                    prettyTitle = num.map { "\($0) четверть" } ?? (pTitle.isEmpty ? "Четверть" : pTitle)
+                } else if lower.contains("год") || lower.contains("year") {
+                    kind = .year
+                    prettyTitle = "Годовая оценка"
+                } else if lower.contains("экзам") || lower.contains("exam") || lower.contains("итог") || lower.contains("аттест") {
+                    kind = .extra
+                    prettyTitle = !pTitle.isEmpty ? pTitle : (!str(pm, "work_name").isEmpty ? str(pm, "work_name") : "Доп. оценка")
+                } else if let n = num {
+                    kind = .quarter
+                    prettyTitle = !pTitle.isEmpty ? pTitle : "\(n) период"
+                } else {
+                    kind = .extra
+                    prettyTitle = !pTitle.isEmpty ? pTitle : "Итоговая"
+                }
+
+                let entryId = "pm_\(key)_\(pid)_\(wIdx)_\(idx)_\(fact)"
+                let entry = FinalMarkEntry(
+                    id: entryId,
+                    value: fact,
+                    kind: kind,
+                    number: num,
+                    periodId: pid,
+                    title: prettyTitle,
+                    comment: str(pm, "comment"),
+                    dateISO: String(str(pm, "mark_date").prefix(10))
+                )
+                bySubject[key]?.finalMarks.append(entry)
             }
-
-            let entry = FinalMarkEntry(
-                id: "pm_\(key)_\(pid)_\(idx)_\(fact)",
-                value: fact,
-                kind: kind,
-                number: num,
-                periodId: pid,
-                title: prettyTitle,
-                comment: str(pm, "comment"),
-                dateISO: String(str(pm, "mark_date").prefix(10))
-            )
-            bySubject[key]?.finalMarks.append(entry)
         }
 
         for (idx, ym) in (data["student_ymarks"] ?? []).enumerated() {
             let subj = str(ym, "subject_name")
             let finalFact = str(ym, "final_fact")
+            let fallbackFact = str(ym, "fact")
             let examFact = str(ym, "exam")
             let yearFact = str(ym, "year_fact")
             guard !subj.isEmpty else { continue }
             let key = ensureSubject(subj)
 
-            if !finalFact.isEmpty {
-                bySubject[key]?.yearMark = finalFact
+            let resolvedYear = !finalFact.isEmpty ? finalFact : (!fallbackFact.isEmpty ? fallbackFact : yearFact)
+            if !resolvedYear.isEmpty {
+                bySubject[key]?.yearMark = resolvedYear
                 bySubject[key]?.finalMarks.append(FinalMarkEntry(
                     id: "ym_\(key)_\(idx)_year",
-                    value: finalFact,
-                    kind: .year,
-                    number: nil,
-                    periodId: "year",
-                    title: "Годовая оценка",
-                    comment: str(ym, "comment"),
-                    dateISO: String(str(ym, "mark_date").prefix(10))
-                ))
-            } else if !yearFact.isEmpty {
-                bySubject[key]?.yearMark = yearFact
-                bySubject[key]?.finalMarks.append(FinalMarkEntry(
-                    id: "ym_\(key)_\(idx)_yfact",
-                    value: yearFact,
+                    value: resolvedYear,
                     kind: .year,
                     number: nil,
                     periodId: "year",
