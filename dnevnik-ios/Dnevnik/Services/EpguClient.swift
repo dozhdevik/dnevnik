@@ -137,6 +137,7 @@ actor EpguClient {
                 let status = Self.str(entry, "data_status")
                 if status.lowercased() == "error" {
                     errorEntries += 1
+                    EpguLog.shared.appendNote("datamart error for \(objType)")
                     continue // 3.1 fix: don't abort whole sync on partial region errors
                 }
                 let items = (entry["data"] as? [[String: Any]]) ?? []
@@ -521,9 +522,13 @@ actor EpguClient {
             periodOrder[sp.id] = i + 1
         }
 
+        let pmarksWrappers = data["student_pmarks"] ?? []
+        let ymarksRows = data["student_ymarks"] ?? []
+        var pmarksParsedCount = 0
+
         // In Госуслуги «Моя школа», `student_pmarks` items wrap nested `marks: [...]` arrays!
         // Support BOTH nested (`pmWrapper["marks"]`) and flat formats for regional compatibility.
-        for (wIdx, pmWrapper) in (data["student_pmarks"] ?? []).enumerated() {
+        for (wIdx, pmWrapper) in pmarksWrappers.enumerated() {
             let nestedMarks = (pmWrapper["marks"] as? [[String: Any]]) ?? [pmWrapper]
             let wrapperPid = str(pmWrapper, "period_id")
             let wrapperNum = Int(str(pmWrapper, "period_num"))
@@ -608,10 +613,17 @@ actor EpguClient {
                     dateISO: String(str(pm, "mark_date").prefix(10))
                 )
                 bySubject[key]?.finalMarks.append(entry)
+                pmarksParsedCount += 1
             }
         }
 
-        for (idx, ym) in (data["student_ymarks"] ?? []).enumerated() {
+        let wrapperKeys = pmarksWrappers.first.map { $0.keys.sorted().joined(separator: ",") } ?? "none"
+        let nestedKeys = (pmarksWrappers.first?["marks"] as? [[String: Any]])?.first.map { $0.keys.sorted().joined(separator: ",") } ?? "none"
+        EpguLog.shared.appendNote(
+            "parseMarks: marks=\((data["student_marks"] ?? []).count), pmarks_wrappers=\(pmarksWrappers.count), pmarks_parsed=\(pmarksParsedCount), ymarks=\(ymarksRows.count), periods=\(profile.periods.count), wrapper_keys=[\(wrapperKeys)], nested_keys=[\(nestedKeys)]"
+        )
+
+        for (idx, ym) in ymarksRows.enumerated() {
             let subj = str(ym, "subject_name")
             let finalFact = str(ym, "final_fact")
             let fallbackFact = str(ym, "fact")

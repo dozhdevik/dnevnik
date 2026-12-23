@@ -7,6 +7,36 @@ enum GradesTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private struct GradesSnapshot {
+    struct SubjectRow: Identifiable {
+        var id: String { subject.id }
+        let subject: SubjectGrades
+        let marks: [GradeEntry]
+        let avg: Double
+        let forecast: Int
+    }
+
+    let periodTitles: [String]
+    let rows: [SubjectRow]
+    let overallMean: Double
+    let totalNumericCount: Int
+    let trendText: String
+    let distribution: [(tier: Int, label: String, count: Int)]
+    let trendPoints: [(date: Date, avg: Double)]
+    let tips: [String]
+
+    static let empty = GradesSnapshot(
+        periodTitles: ["Весь год"],
+        rows: [],
+        overallMean: 0,
+        totalNumericCount: 0,
+        trendText: "",
+        distribution: [],
+        trendPoints: [],
+        tips: []
+    )
+}
+
 struct GradesView: View {
     @EnvironmentObject private var store: DiaryStore
     @State private var activeTab: GradesTab = .current
@@ -14,138 +44,7 @@ struct GradesView: View {
     @State private var selectedSubject: SubjectGrades?
     @State private var showAddGrade = false
     @State private var initializedPeriod = false
-
-    private var schoolYear: Int {
-        DateUtils.schoolYearStart()
-    }
-
-    private var periods: [SchoolYearSystem.Period] {
-        store.schoolYearSystem.periods(schoolYear: schoolYear, customHolidays: store.customHolidays)
-    }
-
-    private var periodTitles: [String] {
-        ["Весь год"] + periods.map(\.name)
-    }
-
-    private var activeRange: (from: Date, to: Date)? {
-        guard selectedPeriodIndex > 0, let p = periods[safe: selectedPeriodIndex - 1] else {
-            return nil
-        }
-        let end = selectedPeriodIndex >= periods.count
-            ? DateUtils.makeDate(year: schoolYear + 1, month: 8, day: 31)
-            : p.to
-        return (p.from, end)
-    }
-
-    private func filterMarks(_ marks: [GradeEntry]) -> [GradeEntry] {
-        guard let range = activeRange else { return marks }
-        return marks.filter { entry in
-            guard let d = entry.date else { return false }
-            return d >= range.from && d <= range.to
-        }
-    }
-
-    private var shownSubjects: [(subject: SubjectGrades, marks: [GradeEntry], avg: Double)] {
-        store.mergedGrades.compactMap { sg in
-            let filtered = filterMarks(sg.marks)
-            guard !filtered.isEmpty else { return nil }
-            let avg = store.gradeScale.weightedAverage(of: filtered)
-            guard avg > 0 else { return nil }
-            return (sg, filtered, avg)
-        }
-    }
-
-    private var allMarks: [GradeEntry] {
-        shownSubjects.flatMap(\.marks)
-    }
-
-    private var overallMean: Double {
-        guard !shownSubjects.isEmpty else { return 0 }
-        return shownSubjects.map(\.avg).reduce(0, +) / Double(shownSubjects.count)
-    }
-
-    private var totalNumericCount: Int {
-        allMarks.reduce(0) { sum, entry in
-            sum + entry.splitValues.compactMap { store.gradeScale.numericValue(of: $0) }.count
-        }
-    }
-
-    private var trendText: String {
-        let cut = DateUtils.addingDays(-30, to: Date())
-        let recent = allMarks.filter { ($0.date ?? .distantPast) > cut }
-        let before = allMarks.filter { ($0.date ?? .distantPast) <= cut }
-        let rAvg = store.gradeScale.weightedAverage(of: recent)
-        let bAvg = store.gradeScale.weightedAverage(of: before)
-        guard rAvg > 0, bAvg > 0 else { return "" }
-        let diff = rAvg - bAvg
-        let better = store.gradeScale.isInverted ? -diff : diff
-        let threshold = 0.05 * max(1, Double(store.gradeScale.maxValue - store.gradeScale.minValue) / 4.0)
-        if abs(diff) >= threshold {
-            let arrow = better > 0 ? "↗" : "↘"
-            let sign = diff > 0 ? "+" : "−"
-            let formatted = String(format: "%.2f", abs(diff)).replacingOccurrences(of: ".", with: ",")
-            return "\(arrow) \(sign)\(formatted) за месяц"
-        }
-        return "→ стабильно"
-    }
-
-    private var distribution: [(tier: Int, label: String, count: Int)] {
-        var counts: [Int: Int] = [2: 0, 3: 0, 4: 0, 5: 0]
-        for entry in allMarks {
-            for part in entry.splitValues {
-                if let v = store.gradeScale.numericValue(of: part) {
-                    let t = store.gradeScale.tier(of: Double(v))
-                    if t >= 2 { counts[t, default: 0] += 1 }
-                }
-            }
-        }
-        return [5, 4, 3, 2].map { t in (t, store.gradeScale.tierLabel(t), counts[t] ?? 0) }
-    }
-
-    private var trendPoints: [(date: Date, avg: Double)] {
-        var flat: [(Date, Int, Int)] = []
-        for entry in allMarks {
-            guard let d = entry.date else { continue }
-            for part in entry.splitValues {
-                if let v = store.gradeScale.numericValue(of: part) {
-                    flat.append((d, v, max(1, entry.weight)))
-                }
-            }
-        }
-        flat.sort { $0.0 < $1.0 }
-        var sum = 0.0
-        var wSum = 0.0
-        var points: [(Date, Double)] = []
-        for (d, v, w) in flat {
-            sum += Double(v * w)
-            wSum += Double(w)
-            points.append((d, sum / wSum))
-        }
-        return points
-    }
-
-    private var tips: [String] {
-        var out: [String] = []
-        let scale = store.gradeScale
-        guard scale.maxValue <= 20 else { return out }
-        for item in shownSubjects {
-            let f = scale.forecast(average: item.avg, strictRounding: store.strictRounding)
-            if f > 0 && f != scale.bestValue {
-                let next = scale.isInverted ? f - 1 : f + 1
-                if let n = scale.countNeeded(base: item.marks, target: next, value: scale.bestValue, weight: 1, strictRounding: store.strictRounding),
-                   n > 0 && n <= 2 {
-                    let word: String
-                    if scale == .five {
-                        word = n == 1 ? "одна пятёрка" : "две пятёрки"
-                    } else {
-                        word = (n == 1 ? "одна " : "две ") + "«\(scale.label(for: scale.bestValue))»"
-                    }
-                    out.append("\(item.subject.name): \(word) — и будет \(scale.label(for: next))")
-                }
-            }
-        }
-        return Array(out.prefix(5))
-    }
+    @State private var snapshot: GradesSnapshot = .empty
 
     var body: some View {
         NavigationStack {
@@ -154,6 +53,10 @@ struct GradesView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
+                        if let err = store.syncError {
+                            syncErrorBanner(err)
+                        }
+
                         Picker("Раздел оценок", selection: $activeTab) {
                             ForEach(GradesTab.allCases) { tab in
                                 Text(tab.rawValue).tag(tab)
@@ -166,15 +69,15 @@ struct GradesView: View {
                         } else {
                             periodChips
 
-                            if shownSubjects.isEmpty {
+                            if snapshot.rows.isEmpty {
                                 emptyCard
                             } else {
                                 heroCard
                                 distributionCard
-                                if trendPoints.count >= 2 {
+                                if snapshot.trendPoints.count >= 2 {
                                     trendCard
                                 }
-                                if !tips.isEmpty {
+                                if !snapshot.tips.isEmpty {
                                     tipsCard
                                 }
 
@@ -183,8 +86,8 @@ struct GradesView: View {
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 4)
 
-                                ForEach(shownSubjects, id: \.subject.id) { item in
-                                    subjectCard(item.subject, marks: item.marks, avg: item.avg)
+                                ForEach(snapshot.rows) { row in
+                                    subjectCard(row)
                                 }
                             }
                         }
@@ -196,11 +99,27 @@ struct GradesView: View {
                 }
                 .refreshable {
                     await store.syncNow()
+                    recomputeSnapshot()
                 }
             }
             .navigationTitle("Оценки")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if store.isSignedIn {
+                        Button {
+                            Task {
+                                await store.syncNow()
+                                recomputeSnapshot()
+                            }
+                        } label: {
+                            if store.isSyncing {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                        }
+                        .disabled(store.isSyncing)
+                    }
                     Button {
                         showAddGrade = true
                     } label: {
@@ -209,7 +128,8 @@ struct GradesView: View {
                 }
             }
             .sheet(item: $selectedSubject) { sg in
-                GradeCalculatorSheet(subject: sg, initialMarks: filterMarks(sg.marks))
+                let marks = snapshot.rows.first(where: { $0.id == sg.id })?.marks ?? sg.marks
+                GradeCalculatorSheet(subject: sg, initialMarks: marks)
                     .environmentObject(store)
             }
             .sheet(isPresented: $showAddGrade) {
@@ -222,59 +142,214 @@ struct GradesView: View {
                     let cur = store.schoolYearSystem.currentPeriodIndex(customHolidays: store.customHolidays)
                     if cur > 0 {
                         selectedPeriodIndex = cur
-                        if shownSubjects.isEmpty { selectedPeriodIndex = 0 }
+                    }
+                }
+                recomputeSnapshot()
+                if selectedPeriodIndex > 0 && snapshot.rows.isEmpty {
+                    selectedPeriodIndex = 0
+                    recomputeSnapshot()
+                }
+            }
+            .onChange(of: selectedPeriodIndex) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.grades) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.manualGrades) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.gradeScale) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.strictRounding) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.schoolYearSystem) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.customHolidays) { _, _ in recomputeSnapshot() }
+        }
+    }
+
+    private func recomputeSnapshot() {
+        let schoolYear = DateUtils.schoolYearStart()
+        let periods = store.schoolYearSystem.periods(schoolYear: schoolYear, customHolidays: store.customHolidays)
+        let titles = ["Весь год"] + periods.map(\.name)
+        let scale = store.gradeScale
+        let strict = store.strictRounding
+
+        let activeRange: (from: Date, to: Date)? = {
+            guard selectedPeriodIndex > 0, let p = periods[safe: selectedPeriodIndex - 1] else { return nil }
+            let end = selectedPeriodIndex >= periods.count
+                ? DateUtils.makeDate(year: schoolYear + 1, month: 8, day: 31)
+                : p.to
+            return (p.from, end)
+        }()
+
+        var rows: [GradesSnapshot.SubjectRow] = []
+        var allMarks: [GradeEntry] = []
+
+        for sg in store.mergedGrades {
+            let filtered: [GradeEntry]
+            if let range = activeRange {
+                filtered = sg.marks.filter { entry in
+                    guard let d = entry.date else { return false }
+                    return d >= range.from && d <= range.to
+                }
+            } else {
+                filtered = sg.marks
+            }
+            guard !filtered.isEmpty else { continue }
+            let avg = scale.weightedAverage(of: filtered)
+            guard avg > 0 else { continue }
+            let f = scale.forecast(average: avg, strictRounding: strict)
+            rows.append(.init(subject: sg, marks: filtered, avg: avg, forecast: f))
+            allMarks.append(contentsOf: filtered)
+        }
+
+        let overallMean = rows.isEmpty ? 0 : rows.map(\.avg).reduce(0, +) / Double(rows.count)
+
+        var totalNumericCount = 0
+        var counts: [Int: Int] = [2: 0, 3: 0, 4: 0, 5: 0]
+        var flat: [(Date, Int, Int)] = []
+        let cut = DateUtils.addingDays(-30, to: Date())
+        var rSum = 0.0, rW = 0.0, bSum = 0.0, bW = 0.0
+
+        for entry in allMarks {
+            let d = entry.date
+            let w = max(1, entry.weight)
+            let isRecent = (d ?? .distantPast) > cut
+            for part in entry.splitValues {
+                guard let v = scale.numericValue(of: part) else { continue }
+                totalNumericCount += 1
+                let t = scale.tier(of: Double(v))
+                if t >= 2 { counts[t, default: 0] += 1 }
+                let dv = Double(v)
+                let dw = Double(w)
+                if isRecent {
+                    rSum += dv * dw; rW += dw
+                } else {
+                    bSum += dv * dw; bW += dw
+                }
+                if let d {
+                    flat.append((d, v, w))
+                }
+            }
+        }
+
+        let trendText: String = {
+            guard rW > 0, bW > 0 else { return "" }
+            let diff = (rSum / rW) - (bSum / bW)
+            let better = scale.isInverted ? -diff : diff
+            let threshold = 0.05 * max(1, Double(scale.maxValue - scale.minValue) / 4.0)
+            if abs(diff) >= threshold {
+                let arrow = better > 0 ? "↗" : "↘"
+                let sign = diff > 0 ? "+" : "−"
+                let formatted = String(format: "%.2f", abs(diff)).replacingOccurrences(of: ".", with: ",")
+                return "\(arrow) \(sign)\(formatted) за месяц"
+            }
+            return "→ стабильно"
+        }()
+
+        let distribution = [5, 4, 3, 2].map { t in (t, scale.tierLabel(t), counts[t] ?? 0) }
+
+        flat.sort { $0.0 < $1.0 }
+        var sum = 0.0, wSum = 0.0
+        var points: [(Date, Double)] = []
+        points.reserveCapacity(flat.count)
+        for (d, v, w) in flat {
+            sum += Double(v * w)
+            wSum += Double(w)
+            points.append((d, sum / wSum))
+        }
+
+        var tips: [String] = []
+        if scale.maxValue <= 20 {
+            for row in rows {
+                if row.forecast > 0 && row.forecast != scale.bestValue {
+                    let next = scale.isInverted ? row.forecast - 1 : row.forecast + 1
+                    if let n = scale.countNeeded(base: row.marks, target: next, value: scale.bestValue, weight: 1, strictRounding: strict),
+                       n > 0 && n <= 2 {
+                        let word: String
+                        if scale == .five {
+                            word = n == 1 ? "одна пятёрка" : "две пятёрки"
+                        } else {
+                            word = (n == 1 ? "одна " : "две ") + "«\(scale.label(for: scale.bestValue))»"
+                        }
+                        tips.append("\(row.subject.name): \(word) — и будет \(scale.label(for: next))")
+                        if tips.count >= 5 { break }
                     }
                 }
             }
         }
+
+        snapshot = GradesSnapshot(
+            periodTitles: titles,
+            rows: rows,
+            overallMean: overallMean,
+            totalNumericCount: totalNumericCount,
+            trendText: trendText,
+            distribution: distribution,
+            trendPoints: points,
+            tips: tips
+        )
+    }
+
+    private func syncErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(4)
+            Spacer()
+            Button {
+                store.syncError = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .liquidGlassCard(cornerRadius: 18, tint: .orange.opacity(0.18))
     }
 
     private var periodChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            AdaptiveGlassContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(Array(periodTitles.enumerated()), id: \.offset) { idx, title in
-                        let selected = selectedPeriodIndex == idx
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                selectedPeriodIndex = idx
-                            }
-                        } label: {
-                            Text(title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(selected ? .white : .primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .liquidGlass(in: Capsule(), tint: selected ? store.accent.color : nil, interactive: true)
+            HStack(spacing: 8) {
+                ForEach(Array(snapshot.periodTitles.enumerated()), id: \.offset) { idx, title in
+                    let selected = selectedPeriodIndex == idx
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            selectedPeriodIndex = idx
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(selected ? .white : .primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .liquidGlass(in: Capsule(), tint: selected ? store.accent.color : nil, interactive: false)
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
     private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let tierColor = GradeTheme.color(forTier: store.gradeScale.tier(of: snapshot.overallMean))
+        return VStack(alignment: .leading, spacing: 6) {
             Text("СРЕДНИЙ БАЛЛ")
                 .font(.caption.weight(.bold))
                 .tracking(1.4)
                 .foregroundStyle(.secondary)
 
             HStack(alignment: .lastTextBaseline, spacing: 14) {
-                Text(store.gradeScale.formatAverage(overallMean))
+                Text(store.gradeScale.formatAverage(snapshot.overallMean))
                     .font(.system(size: 54, weight: .bold, design: .rounded))
-                    .foregroundStyle(GradeTheme.color(forTier: store.gradeScale.tier(of: overallMean)))
+                    .foregroundStyle(tierColor)
 
-                if !trendText.isEmpty {
-                    Text(trendText)
+                if !snapshot.trendText.isEmpty {
+                    Text(snapshot.trendText)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary.opacity(0.85))
                 }
             }
 
             HStack {
-                Text("\(totalNumericCount) \(DateUtils.plural(totalNumericCount, "оценка", "оценки", "оценок")) · \(shownSubjects.count) \(DateUtils.plural(shownSubjects.count, "предмет", "предмета", "предметов"))")
+                Text("\(snapshot.totalNumericCount) \(DateUtils.plural(snapshot.totalNumericCount, "оценка", "оценки", "оценок")) · \(snapshot.rows.count) \(DateUtils.plural(snapshot.rows.count, "предмет", "предмета", "предметов"))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -284,15 +359,15 @@ struct GradesView: View {
             }
         }
         .padding(20)
-        .liquidGlassCard(cornerRadius: 28, tint: GradeTheme.color(forTier: store.gradeScale.tier(of: overallMean)).opacity(0.12))
+        .liquidGlassCard(cornerRadius: 28, tint: tierColor.opacity(0.12))
     }
 
     private var distributionCard: some View {
-        let maxCount = max(1, distribution.map(\.count).max() ?? 1)
+        let maxCount = max(1, snapshot.distribution.map(\.count).max() ?? 1)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Из чего складывается")
                 .font(.subheadline.weight(.bold))
-            ForEach(distribution, id: \.tier) { row in
+            ForEach(snapshot.distribution, id: \.tier) { row in
                 HStack(spacing: 10) {
                     Text(row.label)
                         .font(.caption.weight(.bold))
@@ -325,7 +400,7 @@ struct GradesView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Как менялся средний")
                 .font(.subheadline.weight(.bold))
-            Chart(Array(trendPoints.enumerated()), id: \.offset) { _, pt in
+            Chart(Array(snapshot.trendPoints.enumerated()), id: \.offset) { _, pt in
                 LineMark(
                     x: .value("Дата", pt.date),
                     y: .value("Средний", pt.avg)
@@ -360,7 +435,7 @@ struct GradesView: View {
             Label("Стоит подтянуть", systemImage: "lightbulb.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.orange)
-            ForEach(tips, id: \.self) { tip in
+            ForEach(snapshot.tips, id: \.self) { tip in
                 Text("• \(tip)")
                     .font(.subheadline)
                     .foregroundStyle(.primary.opacity(0.9))
@@ -371,73 +446,71 @@ struct GradesView: View {
         .liquidGlassCard(cornerRadius: 24, tint: .orange.opacity(0.10))
     }
 
-    private func subjectCard(_ subject: SubjectGrades, marks: [GradeEntry], avg: Double) -> some View {
-        let forecast = store.gradeScale.forecast(average: avg, strictRounding: store.strictRounding)
-        let color = GradeTheme.color(forTier: store.gradeScale.tier(of: avg))
+    private func subjectCard(_ row: GradesSnapshot.SubjectRow) -> some View {
+        let color = GradeTheme.color(forTier: store.gradeScale.tier(of: row.avg))
 
         return Button {
-            selectedSubject = subject
+            selectedSubject = row.subject
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(subject.name)
+                        Text(row.subject.name)
                             .font(.headline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text("\(marks.count) \(DateUtils.plural(marks.count, "запись", "записи", "записей"))")
+                        Text("\(row.marks.count) \(DateUtils.plural(row.marks.count, "запись", "записи", "записей"))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(store.gradeScale.formatAverage(avg))
+                        Text(store.gradeScale.formatAverage(row.avg))
                             .font(.title3.weight(.bold).monospacedDigit())
                             .foregroundStyle(color)
-                        if forecast > 0 {
-                            Text("→ \(store.gradeScale.label(for: forecast))")
+                        if row.forecast > 0 {
+                            Text("→ \(store.gradeScale.label(for: row.forecast))")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(color.opacity(0.9))
                         }
                     }
                 }
 
+                // Lightweight chips inside Liquid Glass card (avoids 15+ nested GlassEffectContainers -> 120 FPS!)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    AdaptiveGlassContainer(spacing: 6) {
-                        HStack(spacing: 8) {
-                            ForEach(marks) { entry in
-                                GradeDroplet(value: entry.value, weight: entry.weight, scale: store.gradeScale)
-                                    .contextMenu {
-                                        if entry.isManual {
-                                            Button(role: .destructive) {
-                                                store.removeManualGrade(subject: subject.name, entryId: entry.id)
-                                            } label: {
-                                                Label("Удалить оценку", systemImage: "trash")
-                                            }
-                                        }
-                                        Button {
-                                            UIPasteboard.general.string = "\(subject.name): \(entry.value) (\(entry.dateISO))"
+                    HStack(spacing: 7) {
+                        ForEach(row.marks) { entry in
+                            FastGradeChip(value: entry.value, weight: entry.weight, scale: store.gradeScale)
+                                .contextMenu {
+                                    if entry.isManual {
+                                        Button(role: .destructive) {
+                                            store.removeManualGrade(subject: row.subject.name, entryId: entry.id)
                                         } label: {
-                                            Label("Скопировать", systemImage: "doc.on.doc")
+                                            Label("Удалить оценку", systemImage: "trash")
                                         }
-                                    } preview: {
-                                        GradePreviewCard(
-                                            subject: subject.name,
-                                            value: entry.value,
-                                            weight: entry.weight,
-                                            dateText: entry.date.map { DateUtils.dayTitle($0) } ?? entry.dateISO,
-                                            workKind: entry.workKind,
-                                            comment: entry.comment,
-                                            scale: store.gradeScale
-                                        )
                                     }
-                            }
+                                    Button {
+                                        UIPasteboard.general.string = "\(row.subject.name): \(entry.value) (\(entry.dateISO))"
+                                    } label: {
+                                        Label("Скопировать", systemImage: "doc.on.doc")
+                                    }
+                                } preview: {
+                                    GradePreviewCard(
+                                        subject: row.subject.name,
+                                        value: entry.value,
+                                        weight: entry.weight,
+                                        dateText: entry.date.map { DateUtils.dayTitle($0) } ?? entry.dateISO,
+                                        workKind: entry.workKind,
+                                        comment: entry.comment,
+                                        scale: store.gradeScale
+                                    )
+                                }
                         }
-                        .padding(.vertical, 4)
                     }
+                    .padding(.vertical, 3)
                 }
             }
             .padding(16)
-            .liquidGlassCard(cornerRadius: 24, interactive: true)
+            .liquidGlassCard(cornerRadius: 24)
         }
         .buttonStyle(.plain)
     }
@@ -457,5 +530,41 @@ struct GradesView: View {
         .frame(maxWidth: .infinity)
         .padding(32)
         .liquidGlassCard(cornerRadius: 24)
+    }
+}
+
+/// Ultra-lightweight tinted capsule for high-density grade rows (no extra Liquid Glass pass per mark).
+private struct FastGradeChip: View {
+    let value: String
+    let weight: Int
+    let scale: GradeScale
+
+    private var tierColor: Color {
+        let firstPart = value.replacingOccurrences(of: "\\", with: "/").split(separator: "/").first.map(String.init) ?? value
+        return GradeTheme.color(forValue: firstPart, scale: scale)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Text(value)
+                .font(value.count >= 3 ? .caption.weight(.bold) : .subheadline.weight(.bold))
+                .foregroundStyle(tierColor)
+                .frame(minWidth: 32, minHeight: 32)
+                .padding(.horizontal, value.count >= 3 ? 6 : 0)
+                .background(tierColor.opacity(0.18), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(tierColor.opacity(0.32), lineWidth: 0.7)
+                }
+
+            if weight > 1 {
+                Text("×\(weight)")
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(tierColor, in: Capsule())
+                    .offset(x: 4, y: -4)
+            }
+        }
     }
 }

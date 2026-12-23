@@ -458,21 +458,56 @@ final class DiaryStore: ObservableObject {
             let schedFrom = DateUtils.addingWeeks(-1, to: monday)
             let schedTo = DateUtils.addingDays(20, to: monday)
 
-            async let schedTask = client.fetchSchedule(profile: prof, from: schedFrom, to: schedTo)
-            async let hwTask = client.fetchHomework(profile: prof, from: schedFrom, to: schedTo)
-            async let marksTask = client.fetchMarks(profile: prof)
+            var errors: [String] = []
 
-            let (fetchedLessons, fetchedHW, fetchedMarks) = try await (schedTask, hwTask, marksTask)
-            self.lessons = fetchedLessons
-            self.homework = fetchedHW
-            self.grades = fetchedMarks
-            self.isDemoData = false
-            self.lastSync = Date()
-            self.syncBellsFromLessons(overwriteManual: false)
-            save()
-            rescheduleReminders()
+            async let schedResult: Result<[LessonItem], Error> = {
+                do { return .success(try await client.fetchSchedule(profile: prof, from: schedFrom, to: schedTo)) }
+                catch { return .failure(error) }
+            }()
+            async let hwResult: Result<[HomeworkItem], Error> = {
+                do { return .success(try await client.fetchHomework(profile: prof, from: schedFrom, to: schedTo)) }
+                catch { return .failure(error) }
+            }()
+            async let marksResult: Result<[SubjectGrades], Error> = {
+                do { return .success(try await client.fetchMarks(profile: prof)) }
+                catch { return .failure(error) }
+            }()
+
+            let (sRes, hRes, mRes) = await (schedResult, hwResult, marksResult)
+
+            if case .success(let fetchedLessons) = sRes {
+                self.lessons = fetchedLessons
+                self.syncBellsFromLessons(overwriteManual: false)
+            } else if case .failure(let e) = sRes {
+                errors.append("Расписание: \(e.localizedDescription)")
+            }
+
+            if case .success(let fetchedHW) = hRes {
+                self.homework = fetchedHW
+            } else if case .failure(let e) = hRes {
+                errors.append("ДЗ: \(e.localizedDescription)")
+            }
+
+            if case .success(let fetchedMarks) = mRes {
+                self.grades = fetchedMarks
+            } else if case .failure(let e) = mRes {
+                errors.append("Оценки: \(e.localizedDescription)")
+            }
+
+            if errors.count < 3 {
+                self.isDemoData = false
+                self.lastSync = Date()
+                save()
+                rescheduleReminders()
+            }
+            if !errors.isEmpty {
+                let joined = errors.joined(separator: "\n")
+                self.syncError = joined
+                EpguLog.shared.appendNote("syncNow partial errors: \(joined)")
+            }
         } catch {
             self.syncError = error.localizedDescription
+            EpguLog.shared.appendNote("syncNow failed: \(error.localizedDescription)")
         }
     }
 

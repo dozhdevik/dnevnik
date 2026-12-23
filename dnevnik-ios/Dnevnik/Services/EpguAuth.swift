@@ -62,6 +62,15 @@ final class EpguLog {
         lock.unlock()
     }
 
+    func appendNote(_ message: String) {
+        let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        let line = "[\(stamp)] INFO \(message)"
+        lock.lock()
+        entries.insert(line, at: 0)
+        if entries.count > 60 { entries.removeLast(entries.count - 60) }
+        lock.unlock()
+    }
+
     func dump() -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -465,6 +474,15 @@ enum EpguAuth {
 
 private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     static let shared = NoRedirectDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        RussianTrustManager.evaluate(challenge: challenge, completionHandler: completionHandler)
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

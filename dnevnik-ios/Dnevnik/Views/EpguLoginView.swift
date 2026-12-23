@@ -150,6 +150,14 @@ private struct EpguWebView: UIViewRepresentable {
 
         func webView(
             _ webView: WKWebView,
+            didReceive challenge: URLAuthenticationChallenge,
+            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        ) {
+            RussianTrustManager.evaluate(challenge: challenge, completionHandler: completionHandler)
+        }
+
+        func webView(
+            _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {

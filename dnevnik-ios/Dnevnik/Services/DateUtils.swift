@@ -52,29 +52,58 @@ enum DateUtils {
         return f
     }()
 
+    private static let dateCacheLock = NSLock()
+    private static var dateCache: [String: Date] = [:]
+
     static func parseDate(_ raw: String?) -> Date? {
-        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let key = trimmed.count >= 10 ? String(trimmed.prefix(10)) : trimmed
+        guard key.count == 10 else { return nil }
+
+        dateCacheLock.lock()
+        if let cached = dateCache[key] {
+            dateCacheLock.unlock()
+            return cached
         }
-        let prefix10 = raw.count >= 10 ? String(raw.prefix(10)) : raw
-        if prefix10.count == 10 {
-            let chars = Array(prefix10)
-            if chars[4] == "-" && chars[7] == "-" {
-                if let d = isoDateFormatter.date(from: prefix10) {
-                    return startOfDay(d)
-                }
-            }
-            if chars[2] == "." && chars[5] == "." {
-                let parts = prefix10.split(separator: ".")
-                if parts.count == 3,
-                   let day = Int(parts[0]),
-                   let month = Int(parts[1]),
-                   let year = Int(parts[2]) {
-                    return makeDate(year: year, month: month, day: day)
-                }
-            }
+        dateCacheLock.unlock()
+
+        let bytes = Array(key.utf8)
+        let parsed: Date?
+        if bytes[4] == 45 && bytes[7] == 45, // '-'
+           let y = asciiInt(bytes, 0, 4),
+           let m = asciiInt(bytes, 5, 2),
+           let d = asciiInt(bytes, 8, 2),
+           (1...12).contains(m), (1...31).contains(d) {
+            parsed = makeDate(year: y, month: m, day: d)
+        } else if bytes[2] == 46 && bytes[5] == 46, // '.'
+                  let d = asciiInt(bytes, 0, 2),
+                  let m = asciiInt(bytes, 3, 2),
+                  let y = asciiInt(bytes, 6, 4),
+                  (1...12).contains(m), (1...31).contains(d) {
+            parsed = makeDate(year: y, month: m, day: d)
+        } else {
+            parsed = nil
         }
-        return nil
+
+        if let parsed {
+            dateCacheLock.lock()
+            if dateCache.count > 1000 { dateCache.removeAll(keepingCapacity: true) }
+            dateCache[key] = parsed
+            dateCacheLock.unlock()
+        }
+        return parsed
+    }
+
+    private static func asciiInt(_ bytes: [UInt8], _ start: Int, _ length: Int) -> Int? {
+        var result = 0
+        for i in start..<(start + length) {
+            let b = bytes[i]
+            guard b >= 48 && b <= 57 else { return nil }
+            result = result * 10 + Int(b - 48)
+        }
+        return result
     }
 
     static func parseTime(_ raw: String?) -> String {

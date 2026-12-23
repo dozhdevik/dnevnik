@@ -53,6 +53,27 @@ struct HomeView: View {
                             connectBanner
                         }
 
+                        if let err = store.syncError {
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(3)
+                                Spacer()
+                                Button {
+                                    store.syncError = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(12)
+                            .liquidGlassCard(cornerRadius: 18, tint: .orange.opacity(0.18))
+                        }
+
                         // Live status pill
                         HStack(spacing: 8) {
                             Image(systemName: statusBadge.icon)
