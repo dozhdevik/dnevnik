@@ -288,7 +288,7 @@ struct PendingEpguAuth: Codable {
 }
 
 enum SubjectAliases {
-    private static let map: [String: String] = [
+    private static let exactMap: [String: String] = [
         "алгебра и начала математического анализа": "Алгебра",
         "алгебра": "Алгебра",
         "геометрия": "Геометрия",
@@ -298,29 +298,49 @@ enum SubjectAliases {
         "иностранный язык английский": "Английский",
         "иностранный язык английский язык": "Английский",
         "английский язык": "Английский",
+        "немецкий язык": "Немецкий",
+        "иностранный язык немецкий": "Немецкий",
+        "французский язык": "Французский",
+        "иностранный язык французский": "Французский",
         "физическая культура": "Физкультура",
         "физкультура": "Физкультура",
         "основы безопасности и защиты родины": "ОБЗР",
-        "труд технология": "Технология",
+        "основы безопасности жизнедеятельности": "ОБЖ",
+        "обзр": "ОБЗР",
+        "обж": "ОБЖ",
+        "труд технология": "Труд",
+        "труд": "Труд",
+        "технология": "Труд",
         "изобразительное искусство": "ИЗО",
         "разговоры о важном": "РоВ",
+        "индивидуальный проект": "Проект",
+        "родной язык русский": "Родной",
+        "родная литература": "Родная",
         "информатика": "Информатика",
-        "обществознание": "Общество",
+        "обществознание": "Обществознание",
         "история": "История",
         "биология": "Биология",
         "физика": "Физика",
         "химия": "Химия",
         "география": "География",
+        "математика": "Математика",
+        "музыка": "Музыка",
+        "астрономия": "Астрономия",
+        "экономика": "Экономика",
+        "право": "Право",
+        "черчение": "Черчение",
     ]
 
     private static let ultraShort: [String: String] = [
         "алгебра": "Алг",
-        "геометрия": "Гео",
-        "русский язык": "Рус",
+        "геометрия": "Геом",
         "русский": "Рус",
+        "русский язык": "Рус",
         "литература": "Лит",
         "английский": "Англ",
-        "физкультура": "Физ-ра",
+        "немецкий": "Нем",
+        "французский": "Франц",
+        "физкультура": "Физра",
         "информатика": "Инф",
         "история": "Ист",
         "обществознание": "Общ",
@@ -331,27 +351,90 @@ enum SubjectAliases {
         "география": "Геогр",
         "математика": "Мат",
         "музыка": "Муз",
+        "труд": "Труд",
         "технология": "Техн",
         "изо": "ИЗО",
         "вис": "ВиС",
         "обзр": "ОБЗР",
+        "обж": "ОБЖ",
         "ров": "РоВ",
+        "астрономия": "Астр",
+        "экономика": "Экон",
+        "право": "Право",
+        "черчение": "Черч",
+        "проект": "ИП",
+        "родной": "Родн",
+        "родная": "Родн",
     ]
 
-    static func normalized(_ subject: String) -> String {
-        let lower = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func cleanKey(_ subject: String) -> String {
+        subject
             .lowercased()
             .replacingOccurrences(of: "(", with: " ")
             .replacingOccurrences(of: ")", with: " ")
-            .replacingOccurrences(of: "  ", with: " ")
-        return map[lower] ?? subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ".", with: " ")
+            .replacingOccurrences(of: ",", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
     }
 
+    private static func stripParentheses(_ subject: String) -> String {
+        let stripped = subject.replacingOccurrences(
+            of: #"\s*\([^)]*\)"#,
+            with: "",
+            options: .regularExpression
+        )
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? subject.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+    }
+
+    /// Single-word readable name for Final Grades table (e.g. "Вероятность и статистика" -> "ВиС").
+    static func oneWord(_ subject: String) -> String {
+        let key = cleanKey(subject)
+        if let mapped = exactMap[key] { return mapped }
+
+        if key.contains("основы безопасности и защиты") || key.contains("обзр") { return "ОБЗР" }
+        if key.contains("основы безопасности жизнедеят") || key.contains("обж") { return "ОБЖ" }
+        if key.contains("вероятность и статистик") { return "ВиС" }
+        if key.contains("труд") { return "Труд" }
+        if key.contains("физическая культура") || key.contains("физкультур") { return "Физкультура" }
+        if key.contains("алгебра") { return "Алгебра" }
+        if key.contains("геометрия") { return "Геометрия" }
+        if key.contains("английск") { return "Английский" }
+        if key.contains("немецк") { return "Немецкий" }
+        if key.contains("французск") { return "Французский" }
+        if key.contains("изобразительн") { return "ИЗО" }
+        if key.contains("разговоры о важном") { return "РоВ" }
+        if key.contains("информатик") { return "Информатика" }
+        if key.contains("обществознан") { return "Обществознание" }
+
+        let base = stripParentheses(subject)
+        if let first = base.split(whereSeparator: { $0.isWhitespace }).first {
+            let word = String(first)
+            return word.prefix(1).uppercased() + word.dropFirst()
+        }
+        return base
+    }
+
+    static func normalized(_ subject: String) -> String {
+        oneWord(subject)
+    }
+
+    /// Clean 3-5 letter abbreviation for droplets (no broken parentheses or ellipses).
     static func short(_ subject: String) -> String {
-        let norm = normalized(subject)
+        let norm = oneWord(subject)
         let key = norm.lowercased()
         if let s = ultraShort[key] { return s }
-        if norm.count <= 9 { return norm }
-        return String(norm.prefix(7)) + "…"
+
+        let clean = stripParentheses(norm)
+        let firstWord = clean.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? clean
+        let wKey = firstWord.lowercased()
+        if let s = ultraShort[wKey] { return s }
+
+        if firstWord.count <= 5 {
+            return firstWord
+        }
+        let prefix = String(firstWord.prefix(4))
+        return prefix.prefix(1).uppercased() + prefix.dropFirst()
     }
 }

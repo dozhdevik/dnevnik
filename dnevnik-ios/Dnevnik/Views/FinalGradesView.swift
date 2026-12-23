@@ -207,11 +207,11 @@ struct FinalGradesView: View {
                 Divider()
 
                 ForEach(Array(subjects.enumerated()), id: \.element.id) { idx, sg in
-                    Text(sg.name)
+                    Text(SubjectAliases.oneWord(sg.name))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(width: subjectColWidth, height: rowHeight, alignment: .leading)
                         .padding(.leading, 14)
                         .padding(.trailing, 6)
