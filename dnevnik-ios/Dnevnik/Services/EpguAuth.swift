@@ -93,7 +93,7 @@ final class EpguLog {
 
     private static func maskJSON(_ s: String) -> String {
         s.replacingOccurrences(
-            of: #"(?i)(\"(?:access_?token|refresh_?token|id_token|sessionId|secret|entToken|token|sp_session|acc_t)\"\s*:\s*\")[^\"]+"#,
+            of: #"(?i)(\"(?:access_?token|refresh_?token|id_token|sessionId|secret|entToken|token|sp_session|acc_t|student_last_name|student_first_name|student_middle_name|student_birth_date|student_id|mdm_id)\"\s*:\s*\")[^\"]+"#,
             with: "$1***",
             options: .regularExpression
         )
