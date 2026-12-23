@@ -93,6 +93,8 @@ final class DiaryStore: ObservableObject {
     @Published var isDemoData: Bool = false
     @Published var showLoginSheet: Bool = false
 
+    private var activeSyncTask: Task<Void, Never>?
+
     private var saveURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -438,77 +440,101 @@ final class DiaryStore: ObservableObject {
         guard let currentSession = session, currentSession.isValid else {
             return
         }
-        guard !isSyncing else { return }
-        isSyncing = true
-        syncError = nil
-        defer { isSyncing = false }
+        // If a sync is already running, wait for it instead of silently aborting or double-running.
+        if let existing = activeSyncTask {
+            await existing.value
+            return
+        }
 
-        let client = EpguClient(session: currentSession) { [weak self] updated in
-            KeychainStore.saveSession(updated)
-            Task { @MainActor in
-                self?.session = updated
+        // Run inside an unstructured Task so SwiftUI .refreshable/view cancellations cannot kill the request!
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isSyncing = true
+            self.syncError = nil
+            defer {
+                self.isSyncing = false
+                self.activeSyncTask = nil
+            }
+
+            let client = EpguClient(session: currentSession) { [weak self] updated in
+                KeychainStore.saveSession(updated)
+                Task { @MainActor in
+                    self?.session = updated
+                }
+            }
+
+            do {
+                let prof = try await client.fetchProfile()
+                self.profile = prof
+
+                let monday = DateUtils.mondayOfWeek(containing: anchorDate)
+                let schedFrom = DateUtils.addingWeeks(-1, to: monday)
+                let schedTo = DateUtils.addingDays(20, to: monday)
+
+                var errors: [String] = []
+
+                async let schedResult: Result<[LessonItem], Error> = {
+                    do { return .success(try await client.fetchSchedule(profile: prof, from: schedFrom, to: schedTo)) }
+                    catch { return .failure(error) }
+                }()
+                async let hwResult: Result<[HomeworkItem], Error> = {
+                    do { return .success(try await client.fetchHomework(profile: prof, from: schedFrom, to: schedTo)) }
+                    catch { return .failure(error) }
+                }()
+                async let marksResult: Result<[SubjectGrades], Error> = {
+                    do { return .success(try await client.fetchMarks(profile: prof)) }
+                    catch { return .failure(error) }
+                }()
+
+                let (sRes, hRes, mRes) = await (schedResult, hwResult, marksResult)
+
+                if case .success(let fetchedLessons) = sRes {
+                    self.lessons = fetchedLessons
+                    self.syncBellsFromLessons(overwriteManual: false)
+                } else if case .failure(let e) = sRes, !Self.isCancelledError(e) {
+                    errors.append("Расписание: \(e.localizedDescription)")
+                }
+
+                if case .success(let fetchedHW) = hRes {
+                    self.homework = fetchedHW
+                } else if case .failure(let e) = hRes, !Self.isCancelledError(e) {
+                    errors.append("ДЗ: \(e.localizedDescription)")
+                }
+
+                if case .success(let fetchedMarks) = mRes {
+                    self.grades = fetchedMarks
+                } else if case .failure(let e) = mRes, !Self.isCancelledError(e) {
+                    errors.append("Оценки: \(e.localizedDescription)")
+                }
+
+                if errors.count < 3 {
+                    self.isDemoData = false
+                    self.lastSync = Date()
+                    self.save()
+                    self.rescheduleReminders()
+                }
+                if !errors.isEmpty {
+                    let joined = errors.joined(separator: "\n")
+                    self.syncError = joined
+                    EpguLog.shared.appendNote("syncNow partial errors: \(joined)")
+                }
+            } catch {
+                if !Self.isCancelledError(error) {
+                    self.syncError = error.localizedDescription
+                    EpguLog.shared.appendNote("syncNow failed: \(error.localizedDescription)")
+                }
             }
         }
 
-        do {
-            let prof = try await client.fetchProfile()
-            self.profile = prof
+        activeSyncTask = task
+        await task.value
+    }
 
-            let monday = DateUtils.mondayOfWeek(containing: anchorDate)
-            let schedFrom = DateUtils.addingWeeks(-1, to: monday)
-            let schedTo = DateUtils.addingDays(20, to: monday)
-
-            var errors: [String] = []
-
-            async let schedResult: Result<[LessonItem], Error> = {
-                do { return .success(try await client.fetchSchedule(profile: prof, from: schedFrom, to: schedTo)) }
-                catch { return .failure(error) }
-            }()
-            async let hwResult: Result<[HomeworkItem], Error> = {
-                do { return .success(try await client.fetchHomework(profile: prof, from: schedFrom, to: schedTo)) }
-                catch { return .failure(error) }
-            }()
-            async let marksResult: Result<[SubjectGrades], Error> = {
-                do { return .success(try await client.fetchMarks(profile: prof)) }
-                catch { return .failure(error) }
-            }()
-
-            let (sRes, hRes, mRes) = await (schedResult, hwResult, marksResult)
-
-            if case .success(let fetchedLessons) = sRes {
-                self.lessons = fetchedLessons
-                self.syncBellsFromLessons(overwriteManual: false)
-            } else if case .failure(let e) = sRes {
-                errors.append("Расписание: \(e.localizedDescription)")
-            }
-
-            if case .success(let fetchedHW) = hRes {
-                self.homework = fetchedHW
-            } else if case .failure(let e) = hRes {
-                errors.append("ДЗ: \(e.localizedDescription)")
-            }
-
-            if case .success(let fetchedMarks) = mRes {
-                self.grades = fetchedMarks
-            } else if case .failure(let e) = mRes {
-                errors.append("Оценки: \(e.localizedDescription)")
-            }
-
-            if errors.count < 3 {
-                self.isDemoData = false
-                self.lastSync = Date()
-                save()
-                rescheduleReminders()
-            }
-            if !errors.isEmpty {
-                let joined = errors.joined(separator: "\n")
-                self.syncError = joined
-                EpguLog.shared.appendNote("syncNow partial errors: \(joined)")
-            }
-        } catch {
-            self.syncError = error.localizedDescription
-            EpguLog.shared.appendNote("syncNow failed: \(error.localizedDescription)")
-        }
+    private static func isCancelledError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
 
     func rescheduleReminders() {
