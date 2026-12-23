@@ -358,24 +358,30 @@ struct HomeworkDropletCluster: View {
 
     private func singleBlob(_ item: HomeworkItem) -> some View {
         let size = HomeworkDaysLabel.bubbleSize(for: item)
-        return blobContent(item, size: size)
-            .frame(width: size.width, height: size.height)
-            .liquidGlass(
-                in: Capsule(),
-                tint: HomeworkDaysLabel.tint(for: item, accent: accent),
-                interactive: true
-            )
-            .contentShape(Capsule())
-            .onTapGesture {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                    onToggleDone(item)
+        return Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                onToggleDone(item)
+            }
+        } label: {
+            blobContent(item, size: size)
+                .frame(width: size.width, height: size.height)
+                .background {
+                    Color.clear
+                        .liquidGlass(
+                            in: Capsule(),
+                            tint: HomeworkDaysLabel.tint(for: item, accent: accent),
+                            interactive: false
+                        )
                 }
-            }
-            .contextMenu {
-                blobMenu(for: item)
-            } preview: {
-                blobPreview(for: item)
-            }
+        }
+        .buttonStyle(DropletPressStyle())
+        .contentShape(Capsule())
+        .contentShape(.contextMenuPreview, Capsule())
+        .contextMenu {
+            blobMenu(for: item)
+        } preview: {
+            blobPreview(for: item)
+        }
     }
 
     private func fusedPairBlob(_ first: HomeworkItem, _ second: HomeworkItem) -> some View {
@@ -392,40 +398,49 @@ struct HomeworkDropletCluster: View {
         }()
 
         return HStack(alignment: .center, spacing: pairGap) {
-            blobContent(first, size: s1)
-                .frame(width: s1.width, height: s1.height)
-                .contentShape(Capsule())
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                        onToggleDone(first)
-                    }
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                    onToggleDone(first)
                 }
-                .contextMenu {
-                    blobMenu(for: first)
-                } preview: {
-                    blobPreview(for: first)
-                }
+            } label: {
+                blobContent(first, size: s1)
+                    .frame(width: s1.width, height: s1.height)
+            }
+            .buttonStyle(DropletPressStyle())
+            .contentShape(Capsule())
+            .contentShape(.contextMenuPreview, Capsule())
+            .contextMenu {
+                blobMenu(for: first)
+            } preview: {
+                blobPreview(for: first)
+            }
 
-            blobContent(second, size: s2)
-                .frame(width: s2.width, height: s2.height)
-                .contentShape(Capsule())
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                        onToggleDone(second)
-                    }
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                    onToggleDone(second)
                 }
-                .contextMenu {
-                    blobMenu(for: second)
-                } preview: {
-                    blobPreview(for: second)
-                }
+            } label: {
+                blobContent(second, size: s2)
+                    .frame(width: s2.width, height: s2.height)
+            }
+            .buttonStyle(DropletPressStyle())
+            .contentShape(Capsule())
+            .contentShape(.contextMenuPreview, Capsule())
+            .contextMenu {
+                blobMenu(for: second)
+            } preview: {
+                blobPreview(for: second)
+            }
         }
         .frame(width: s1.width + pairGap + s2.width, height: maxH)
-        .liquidGlass(
-            in: MetaballPairShape(leftSize: s1, rightSize: s2, gap: pairGap),
-            tint: HomeworkDaysLabel.tint(for: urgentItem, accent: accent),
-            interactive: true
-        )
+        .background {
+            Color.clear
+                .liquidGlass(
+                    in: MetaballPairShape(leftSize: s1, rightSize: s2, gap: pairGap),
+                    tint: HomeworkDaysLabel.tint(for: urgentItem, accent: accent),
+                    interactive: false
+                )
+        }
     }
 
     private func blobContent(_ item: HomeworkItem, size: CGSize) -> some View {
@@ -569,6 +584,15 @@ struct HomeworkPreviewCard: View {
         .padding(18)
         .frame(width: 310, alignment: .leading)
         .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+private struct DropletPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 

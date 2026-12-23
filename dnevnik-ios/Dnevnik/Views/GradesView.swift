@@ -1,8 +1,15 @@
 import Charts
 import SwiftUI
 
+enum GradesTab: String, CaseIterable, Identifiable {
+    case current = "Текущие"
+    case finals = "Итоговые"
+    var id: String { rawValue }
+}
+
 struct GradesView: View {
     @EnvironmentObject private var store: DiaryStore
+    @State private var activeTab: GradesTab = .current
     @State private var selectedPeriodIndex: Int = 0
     @State private var selectedSubject: SubjectGrades?
     @State private var showAddGrade = false
@@ -147,27 +154,38 @@ struct GradesView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        periodChips
+                        Picker("Раздел оценок", selection: $activeTab) {
+                            ForEach(GradesTab.allCases) { tab in
+                                Text(tab.rawValue).tag(tab)
+                            }
+                        }
+                        .pickerStyle(.segmented)
 
-                        if shownSubjects.isEmpty {
-                            emptyCard
+                        if activeTab == .finals {
+                            FinalGradesView()
                         } else {
-                            heroCard
-                            distributionCard
-                            if trendPoints.count >= 2 {
-                                trendCard
-                            }
-                            if !tips.isEmpty {
-                                tipsCard
-                            }
+                            periodChips
 
-                            Text("Предметы и прогноз")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
+                            if shownSubjects.isEmpty {
+                                emptyCard
+                            } else {
+                                heroCard
+                                distributionCard
+                                if trendPoints.count >= 2 {
+                                    trendCard
+                                }
+                                if !tips.isEmpty {
+                                    tipsCard
+                                }
 
-                            ForEach(shownSubjects, id: \.subject.id) { item in
-                                subjectCard(item.subject, marks: item.marks, avg: item.avg)
+                                Text("Предметы и прогноз")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+
+                                ForEach(shownSubjects, id: \.subject.id) { item in
+                                    subjectCard(item.subject, marks: item.marks, avg: item.avg)
+                                }
                             }
                         }
 

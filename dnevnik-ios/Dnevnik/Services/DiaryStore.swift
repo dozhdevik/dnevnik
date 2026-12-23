@@ -667,27 +667,49 @@ final class DiaryStore: ObservableObject {
                 GradeEntry(id: "g4", value: "5", weight: 2, dateISO: dAgo(9), workKind: "Самостоятельная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g5", value: "3/2", weight: 1, dateISO: dAgo(4), workKind: "Проверка ДЗ", comment: "Нужно доделать", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g6", value: "5", weight: 2, dateISO: dAgo(0), workKind: "Самостоятельная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
-            ], periodMark: "", yearMark: "", serverAverage: ""),
+            ], periodMark: "4", yearMark: "5", serverAverage: "", finalMarks: [
+                FinalMarkEntry(value: "4", kind: .quarter, number: 1, title: "1 четверть"),
+                FinalMarkEntry(value: "5", kind: .quarter, number: 2, title: "2 четверть"),
+                FinalMarkEntry(value: "5", kind: .half, number: 1, title: "1 полугодие"),
+                FinalMarkEntry(value: "5", kind: .oge, title: "Экзамен ОГЭ", comment: "Демо-пример экзаменационной оценки"),
+                FinalMarkEntry(value: "5", kind: .year, title: "Годовая оценка"),
+            ]),
             SubjectGrades(name: "Русский язык", marks: [
                 GradeEntry(id: "g10", value: "4", weight: 1, dateISO: dAgo(30), workKind: "Диктант", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g11", value: "5", weight: 2, dateISO: dAgo(21), workKind: "Сочинение", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g12", value: "4", weight: 1, dateISO: dAgo(11), workKind: "Тест", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g13", value: "4", weight: 1, dateISO: dAgo(0), workKind: "Ответ", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
-            ], periodMark: "", yearMark: "", serverAverage: ""),
+            ], periodMark: "4", yearMark: "4", serverAverage: "", finalMarks: [
+                FinalMarkEntry(value: "4", kind: .quarter, number: 1, title: "1 четверть"),
+                FinalMarkEntry(value: "4", kind: .quarter, number: 2, title: "2 четверть"),
+                FinalMarkEntry(value: "4", kind: .half, number: 1, title: "1 полугодие"),
+                FinalMarkEntry(value: "4", kind: .year, title: "Годовая оценка"),
+            ]),
             SubjectGrades(name: "Физика", marks: [
                 GradeEntry(id: "g20", value: "5", weight: 2, dateISO: dAgo(28), workKind: "Лабораторная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g21", value: "5", weight: 1, dateISO: dAgo(15), workKind: "Ответ", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g22", value: "4", weight: 2, dateISO: dAgo(6), workKind: "Контрольная", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
-            ], periodMark: "", yearMark: "", serverAverage: ""),
+            ], periodMark: "5", yearMark: "", serverAverage: "", finalMarks: [
+                FinalMarkEntry(value: "5", kind: .quarter, number: 1, title: "1 четверть"),
+                FinalMarkEntry(value: "5", kind: .quarter, number: 2, title: "2 четверть"),
+                FinalMarkEntry(value: "5", kind: .extra, periodId: "vpr", title: "ВПР по физике"),
+            ]),
             SubjectGrades(name: "Английский язык", marks: [
                 GradeEntry(id: "g30", value: "5", weight: 1, dateISO: dAgo(24), workKind: "Словарь", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g31", value: "5", weight: 2, dateISO: dAgo(12), workKind: "Unit Test", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g32", value: "5", weight: 1, dateISO: dAgo(0), workKind: "Диалог", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
-            ], periodMark: "", yearMark: "", serverAverage: ""),
+            ], periodMark: "5", yearMark: "", serverAverage: "", finalMarks: [
+                FinalMarkEntry(value: "5", kind: .quarter, number: 1, title: "1 четверть"),
+                FinalMarkEntry(value: "5", kind: .quarter, number: 2, title: "2 четверть"),
+                FinalMarkEntry(value: "5", kind: .half, number: 1, title: "1 полугодие"),
+            ]),
             SubjectGrades(name: "Информатика", marks: [
                 GradeEntry(id: "g40", value: "5", weight: 2, dateISO: dAgo(20), workKind: "Практическая", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
                 GradeEntry(id: "g41", value: "5", weight: 1, dateISO: dAgo(7), workKind: "Задача", comment: "", periodId: "p2", periodName: "2 четверть", isManual: false),
-            ], periodMark: "", yearMark: "", serverAverage: ""),
+            ], periodMark: "5", yearMark: "", serverAverage: "", finalMarks: [
+                FinalMarkEntry(value: "5", kind: .quarter, number: 1, title: "1 четверть"),
+                FinalMarkEntry(value: "5", kind: .quarter, number: 2, title: "2 четверть"),
+            ]),
         ]
     }
 }

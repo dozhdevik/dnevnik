@@ -96,6 +96,48 @@ struct GradeEntry: Identifiable, Codable, Hashable {
     }
 }
 
+enum FinalMarkKind: String, Codable, Hashable {
+    case quarter
+    case trimester
+    case module
+    case half
+    case year
+    case oge
+    case ege
+    case extra
+}
+
+struct FinalMarkEntry: Identifiable, Codable, Hashable {
+    var id: String
+    let value: String
+    let kind: FinalMarkKind
+    let number: Int?
+    let periodId: String
+    let title: String
+    let comment: String
+    let dateISO: String
+
+    init(
+        id: String = UUID().uuidString,
+        value: String,
+        kind: FinalMarkKind,
+        number: Int? = nil,
+        periodId: String = "",
+        title: String,
+        comment: String = "",
+        dateISO: String = ""
+    ) {
+        self.id = id
+        self.value = value
+        self.kind = kind
+        self.number = number
+        self.periodId = periodId
+        self.title = title
+        self.comment = comment
+        self.dateISO = dateISO
+    }
+}
+
 struct SubjectGrades: Identifiable, Codable, Hashable {
     var id: String { name.lowercased() }
     let name: String
@@ -103,9 +145,40 @@ struct SubjectGrades: Identifiable, Codable, Hashable {
     var periodMark: String
     var yearMark: String
     var serverAverage: String
+    var finalMarks: [FinalMarkEntry] = []
 
     var shortName: String {
         SubjectAliases.short(name)
+    }
+
+    init(
+        name: String,
+        marks: [GradeEntry],
+        periodMark: String,
+        yearMark: String,
+        serverAverage: String,
+        finalMarks: [FinalMarkEntry] = []
+    ) {
+        self.name = name
+        self.marks = marks
+        self.periodMark = periodMark
+        self.yearMark = yearMark
+        self.serverAverage = serverAverage
+        self.finalMarks = finalMarks
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, marks, periodMark, yearMark, serverAverage, finalMarks
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        marks = try c.decodeIfPresent([GradeEntry].self, forKey: .marks) ?? []
+        periodMark = try c.decodeIfPresent(String.self, forKey: .periodMark) ?? ""
+        yearMark = try c.decodeIfPresent(String.self, forKey: .yearMark) ?? ""
+        serverAverage = try c.decodeIfPresent(String.self, forKey: .serverAverage) ?? ""
+        finalMarks = try c.decodeIfPresent([FinalMarkEntry].self, forKey: .finalMarks) ?? []
     }
 }
 
