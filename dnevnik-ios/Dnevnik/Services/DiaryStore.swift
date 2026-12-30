@@ -53,6 +53,7 @@ private struct PersistedState: Codable {
     var extraLessons: [ExtraLesson] = []
     var lastSync: Date?
     var gradeScaleRaw: Int
+    var sourceGradeScaleRaw: Int
     var schoolYearSystemRaw: Int
     var strictRounding: Bool
     var accentRaw: String
@@ -66,7 +67,7 @@ private struct PersistedState: Codable {
     enum CodingKeys: String, CodingKey {
         case profile, lessons, homework, grades, doneHomeworkIDs, deletedHomeworkIDs
         case manualHomework, manualGrades, bellsByWeekday, customHolidays, extraLessons
-        case lastSync, gradeScaleRaw, schoolYearSystemRaw, strictRounding
+        case lastSync, gradeScaleRaw, sourceGradeScaleRaw, schoolYearSystemRaw, strictRounding
         case accentRaw, appearanceRaw, showGradeDroplets
         case hwReminderEnabled, hwReminderHour, hwReminderMinute, isDemoData
     }
@@ -88,6 +89,7 @@ extension PersistedState {
         extraLessons = try c.decodeIfPresent([ExtraLesson].self, forKey: .extraLessons) ?? []
         lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
         gradeScaleRaw = try c.decodeIfPresent(Int.self, forKey: .gradeScaleRaw) ?? GradeScale.five.rawValue
+        sourceGradeScaleRaw = try c.decodeIfPresent(Int.self, forKey: .sourceGradeScaleRaw) ?? GradeScale.five.rawValue
         schoolYearSystemRaw = try c.decodeIfPresent(Int.self, forKey: .schoolYearSystemRaw) ?? SchoolYearSystem.quarters.rawValue
         strictRounding = try c.decodeIfPresent(Bool.self, forKey: .strictRounding) ?? false
         accentRaw = try c.decodeIfPresent(String.self, forKey: .accentRaw) ?? AppAccent.ocean.rawValue
@@ -115,6 +117,7 @@ final class DiaryStore: ObservableObject {
     @Published var extraLessons: [ExtraLesson] = []
 
     @Published var gradeScale: GradeScale = .five { didSet { save() } }
+    @Published var sourceGradeScale: GradeScale = .five { didSet { save() } }
     @Published var schoolYearSystem: SchoolYearSystem = .quarters { didSet { save() } }
     @Published var strictRounding: Bool = false { didSet { save() } }
     @Published var accent: AppAccent = .ocean { didSet { save() } }
@@ -123,6 +126,17 @@ final class DiaryStore: ObservableObject {
     @Published var hwReminderEnabled: Bool = false { didSet { save(); rescheduleReminders() } }
     @Published var hwReminderHour: Int = 18 { didSet { save(); rescheduleReminders() } }
     @Published var hwReminderMinute: Int = 0 { didSet { save(); rescheduleReminders() } }
+
+    /// Converts a raw mark from `sourceGradeScale` to the display `gradeScale`.
+    func displayGrade(_ raw: String) -> String {
+        gradeScale.convertValue(raw, from: sourceGradeScale)
+    }
+
+    /// Returns the original raw value if conversion changed it, otherwise `nil`.
+    func originalGradeIfConverted(_ raw: String) -> String? {
+        guard sourceGradeScale != gradeScale else { return nil }
+        return displayGrade(raw) != raw ? raw : nil
+    }
 
     @Published var session: EpguSession?
     @Published var isSyncing: Bool = false
@@ -468,10 +482,12 @@ final class DiaryStore: ObservableObject {
 
     func addManualGrade(subject: String, value: String, weight: Int, date: Date, comment: String) {
         let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let rawValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !rawValue.isEmpty else { return }
+        let storedValue = sourceGradeScale.convertValue(rawValue, from: gradeScale)
         let entry = GradeEntry(
             id: "mgrade_\(UUID().uuidString)",
-            value: value.trimmingCharacters(in: .whitespacesAndNewlines),
+            value: storedValue,
             weight: max(1, weight),
             dateISO: DateUtils.isoString(date),
             workKind: "Вручную",
@@ -642,6 +658,7 @@ final class DiaryStore: ObservableObject {
             extraLessons: extraLessons,
             lastSync: lastSync,
             gradeScaleRaw: gradeScale.rawValue,
+            sourceGradeScaleRaw: sourceGradeScale.rawValue,
             schoolYearSystemRaw: schoolYearSystem.rawValue,
             strictRounding: strictRounding,
             accentRaw: accent.rawValue,
@@ -675,6 +692,7 @@ final class DiaryStore: ObservableObject {
         extraLessons = state.extraLessons
         lastSync = state.lastSync
         gradeScale = GradeScale(rawValue: state.gradeScaleRaw) ?? .five
+        sourceGradeScale = GradeScale(rawValue: state.sourceGradeScaleRaw) ?? .five
         schoolYearSystem = SchoolYearSystem(rawValue: state.schoolYearSystemRaw) ?? .quarters
         strictRounding = state.strictRounding
         accent = AppAccent(rawValue: state.accentRaw) ?? .ocean

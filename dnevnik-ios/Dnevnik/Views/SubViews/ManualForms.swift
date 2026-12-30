@@ -56,7 +56,7 @@ struct AddGradeSheet: View {
                 Section("Оценка") {
                     TextField("Предмет", text: $subject)
                     HStack {
-                        TextField("Оценка (напр. 5)", text: $value)
+                        TextField("Оценка (напр. \(store.gradeScale.label(for: store.gradeScale.bestValue)))", text: $value)
                             .keyboardType(store.gradeScale == .letters ? .default : .numbersAndPunctuation)
                         Spacer()
                         HStack(spacing: 6) {

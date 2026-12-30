@@ -57,13 +57,17 @@ enum GradeScale: Int, CaseIterable, Identifiable, Codable {
     func numericValue(of raw: String) -> Int? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !trimmed.isEmpty else { return nil }
-        if self == .letters, let first = trimmed.first {
+        if self == .letters {
+            if trimmed.hasPrefix("FF") || trimmed.hasPrefix("ЕЕ") {
+                return 1
+            }
+            guard let first = trimmed.first else { return nil }
             switch first {
             case "A", "А": return 5
             case "B", "В": return 4
             case "C", "С": return 3
-            case "D": return 2
-            case "E", "F", "Е": return 1
+            case "D": return 3
+            case "E", "F", "Е": return 2
             case "1"..."5": return Int(String(first))
             default: return nil
             }
@@ -116,16 +120,194 @@ enum GradeScale: Int, CaseIterable, Identifiable, Codable {
         case .hundred: return ["", "", "<50", "50–69", "70–84", "85+"][safe: tier] ?? ""
         case .twenty: return ["", "", "<10", "10–11", "12–15", "16+"][safe: tier] ?? ""
         case .sixInverted: return ["", "", "5–6", "3–4", "2", "1"][safe: tier] ?? ""
-        case .letters: return ["", "", "D–F", "C", "B", "A"][safe: tier] ?? ""
+        case .letters: return ["", "", "F–FF", "D", "B", "A"][safe: tier] ?? ""
         case .five: return String(tier)
         }
     }
 
     func label(for value: Int) -> String {
         if self == .letters {
-            return value >= 5 ? "A" : value == 4 ? "B" : value == 3 ? "C" : value == 2 ? "D" : "F"
+            return value >= 5 ? "A" : value == 4 ? "B" : value == 3 ? "D" : value == 2 ? "F" : "FF"
         }
         return String(value)
+    }
+
+    // MARK: - Local Conversion Between Grading Systems
+
+    /// Maps a numeric mark in this scale to the canonical 5-point scale (1–5).
+    private func toFivePoint(_ value: Int) -> Int {
+        switch self {
+        case .five, .letters:
+            return max(1, min(5, value))
+        case .ten:
+            if value >= 9 { return 5 }
+            if value >= 7 { return 4 }
+            if value >= 5 { return 3 }
+            if value >= 3 { return 2 }
+            return 1
+        case .twelve:
+            if value >= 10 { return 5 }
+            if value >= 7 { return 4 }
+            if value >= 4 { return 3 }
+            if value >= 2 { return 2 }
+            return 1
+        case .hundred:
+            if value >= 85 { return 5 }
+            if value >= 70 { return 4 }
+            if value >= 50 { return 3 }
+            if value >= 30 { return 2 }
+            return 1
+        case .twenty:
+            if value >= 17 { return 5 }
+            if value >= 13 { return 4 }
+            if value >= 9 { return 3 }
+            if value >= 5 { return 2 }
+            return 1
+        case .sixInverted:
+            if value <= 1 { return 5 }
+            if value == 2 { return 4 }
+            if value <= 4 { return 3 }
+            if value == 5 { return 2 }
+            return 1
+        }
+    }
+
+    /// Maps a canonical 5-point mark (1–5) into this scale's numeric representation.
+    private func fromFivePoint(_ five: Int) -> Int {
+        let clamped = max(1, min(5, five))
+        switch self {
+        case .five, .letters:
+            return clamped
+        case .ten:
+            switch clamped {
+            case 5: return 10
+            case 4: return 8
+            case 3: return 6
+            case 2: return 4
+            default: return 2
+            }
+        case .twelve:
+            switch clamped {
+            case 5: return 12
+            case 4: return 9
+            case 3: return 6
+            case 2: return 3
+            default: return 1
+            }
+        case .hundred:
+            switch clamped {
+            case 5: return 100
+            case 4: return 80
+            case 3: return 60
+            case 2: return 40
+            default: return 20
+            }
+        case .twenty:
+            switch clamped {
+            case 5: return 20
+            case 4: return 16
+            case 3: return 12
+            case 2: return 8
+            default: return 4
+            }
+        case .sixInverted:
+            switch clamped {
+            case 5: return 1
+            case 4: return 2
+            case 3: return 3
+            case 2: return 5
+            default: return 6
+            }
+        }
+    }
+
+    /// Converts a numeric mark from `source` scale into this scale.
+    func convertNumeric(_ value: Int, from source: GradeScale) -> Int {
+        guard self != source else { return value }
+        return fromFivePoint(source.toFivePoint(value))
+    }
+
+    /// Converts a raw mark string (including split marks like "3/2" and +/- modifiers) from `source` into this scale.
+    /// Non-grade marks such as "н", "б", "зач" are returned unchanged.
+    func convertValue(_ raw: String, from source: GradeScale) -> String {
+        guard self != source else { return raw }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return raw }
+        let normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
+        if normalized.contains("/") {
+            let parts = normalized.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.map { part in
+                convertSingleValue(part.trimmingCharacters(in: .whitespacesAndNewlines), from: source)
+            }.joined(separator: "/")
+        }
+        return convertSingleValue(trimmed, from: source)
+    }
+
+    private func convertSingleValue(_ raw: String, from source: GradeScale) -> String {
+        guard !raw.isEmpty else { return raw }
+        var body = raw
+        var suffix = ""
+        if let last = raw.last, last == "+" || last == "-" {
+            suffix = String(last)
+            body = String(raw.dropLast())
+        }
+        guard !body.isEmpty else { return raw }
+        let upper = body.uppercased()
+
+        let srcNum: Int
+        if source == .letters {
+            switch upper {
+            case "A", "А": srcNum = 5
+            case "B", "В": srcNum = 4
+            case "C", "С", "D": srcNum = 3
+            case "E", "F", "Е": srcNum = 2
+            case "FF", "ЕЕ": srcNum = 1
+            case "1", "2", "3", "4", "5":
+                guard let v = Int(upper) else { return raw }
+                srcNum = v
+            default:
+                return raw
+            }
+        } else {
+            guard body.count <= 3, body.allSatisfy(\.isNumber),
+                  let v = Int(body), v >= source.minValue && v <= source.maxValue else {
+                return raw
+            }
+            srcNum = v
+        }
+
+        let targetNum = convertNumeric(srcNum, from: source)
+        return label(for: targetNum) + suffix
+    }
+
+    /// Returns a copy of entries with values converted from `source` scale into this scale.
+    func convertedEntries(_ entries: [GradeEntry], from source: GradeScale) -> [GradeEntry] {
+        guard self != source else { return entries }
+        return entries.map { entry in
+            GradeEntry(
+                id: entry.id,
+                value: convertValue(entry.value, from: source),
+                weight: entry.weight,
+                dateISO: entry.dateISO,
+                workKind: entry.workKind,
+                comment: entry.comment,
+                periodId: entry.periodId,
+                periodName: entry.periodName,
+                isManual: entry.isManual,
+                isHypothetical: entry.isHypothetical
+            )
+        }
+    }
+
+    /// Short human-readable mapping preview, e.g. "5 → A · 4 → B · 3 → D · 2 → F · 1 → FF".
+    func conversionPreview(from source: GradeScale) -> String {
+        guard self != source else { return "" }
+        let samples = [5, 4, 3, 2, 1].map { source.fromFivePoint($0) }
+        return samples.map { v in
+            let fromLbl = source.label(for: v)
+            let toLbl = label(for: convertNumeric(v, from: source))
+            return "\(fromLbl) → \(toLbl)"
+        }.joined(separator: " · ")
     }
 
     /// Forecast final mark using 0.5 rounding (or 0.6 when strict mode is enabled).
@@ -162,7 +344,7 @@ enum GradeScale: Int, CaseIterable, Identifiable, Codable {
 
     /// Targets shown in "Сколько нужно до цели", omitting the guaranteed minimum forecast (e.g. "2" on a 5-point scale).
     var goalTargets: [Int] {
-        let lo = (self == .five) ? 2 : minValue
+        let lo = (self == .five || self == .letters) ? 2 : minValue
         return steps.prefix(4).filter { isInverted ? $0 < maxValue : $0 > lo }
     }
 
