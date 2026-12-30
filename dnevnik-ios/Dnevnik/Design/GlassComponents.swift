@@ -635,6 +635,7 @@ struct GradePreviewCard: View {
     let workKind: String
     let comment: String
     let scale: GradeScale
+    var originalValue: String? = nil
 
     private var color: Color {
         let first = value.replacingOccurrences(of: "\\", with: "/").split(separator: "/").first.map(String.init) ?? value
@@ -653,6 +654,11 @@ struct GradePreviewCard: View {
                     Text(dateText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let orig = originalValue, !orig.isEmpty, orig != value {
+                        Text("В оригинале: \(orig)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 if weight > 1 {

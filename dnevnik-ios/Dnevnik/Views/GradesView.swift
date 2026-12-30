@@ -12,6 +12,7 @@ private struct GradesSnapshot {
         var id: String { subject.id }
         let subject: SubjectGrades
         let marks: [GradeEntry]
+        let originalValues: [String: String]
         let avg: Double
         let forecast: Int
     }
@@ -128,7 +129,8 @@ struct GradesView: View {
                 }
             }
             .sheet(item: $selectedSubject) { sg in
-                let marks = snapshot.rows.first(where: { $0.id == sg.id })?.marks ?? sg.marks
+                let marks = snapshot.rows.first(where: { $0.id == sg.id })?.marks
+                    ?? store.gradeScale.convertedEntries(sg.marks, from: store.sourceGradeScale)
                 GradeCalculatorSheet(subject: sg, initialMarks: marks)
                     .environmentObject(store)
             }
@@ -154,6 +156,7 @@ struct GradesView: View {
             .onChange(of: store.grades) { _, _ in recomputeSnapshot() }
             .onChange(of: store.manualGrades) { _, _ in recomputeSnapshot() }
             .onChange(of: store.gradeScale) { _, _ in recomputeSnapshot() }
+            .onChange(of: store.sourceGradeScale) { _, _ in recomputeSnapshot() }
             .onChange(of: store.strictRounding) { _, _ in recomputeSnapshot() }
             .onChange(of: store.schoolYearSystem) { _, _ in recomputeSnapshot() }
             .onChange(of: store.customHolidays) { _, _ in recomputeSnapshot() }
@@ -165,6 +168,7 @@ struct GradesView: View {
         let periods = store.schoolYearSystem.periods(schoolYear: schoolYear, customHolidays: store.customHolidays)
         let titles = ["Весь год"] + periods.map(\.name)
         let scale = store.gradeScale
+        let sourceScale = store.sourceGradeScale
         let strict = store.strictRounding
 
         let activeRange: (from: Date, to: Date)? = {
@@ -189,11 +193,18 @@ struct GradesView: View {
                 filtered = sg.marks
             }
             guard !filtered.isEmpty else { continue }
-            let avg = scale.weightedAverage(of: filtered)
+            let converted = scale.convertedEntries(filtered, from: sourceScale)
+            var originals: [String: String] = [:]
+            if sourceScale != scale {
+                for (orig, conv) in zip(filtered, converted) where orig.value != conv.value {
+                    originals[conv.id] = orig.value
+                }
+            }
+            let avg = scale.weightedAverage(of: converted)
             guard avg > 0 else { continue }
             let f = scale.forecast(average: avg, strictRounding: strict)
-            rows.append(.init(subject: sg, marks: filtered, avg: avg, forecast: f))
-            allMarks.append(contentsOf: filtered)
+            rows.append(.init(subject: sg, marks: converted, originalValues: originals, avg: avg, forecast: f))
+            allMarks.append(contentsOf: converted)
         }
 
         let overallMean = rows.isEmpty ? 0 : rows.map(\.avg).reduce(0, +) / Double(rows.count)
@@ -501,7 +512,8 @@ struct GradesView: View {
                                         dateText: entry.date.map { DateUtils.dayTitle($0) } ?? entry.dateISO,
                                         workKind: entry.workKind,
                                         comment: entry.comment,
-                                        scale: store.gradeScale
+                                        scale: store.gradeScale,
+                                        originalValue: row.originalValues[entry.id]
                                     )
                                 }
                         }

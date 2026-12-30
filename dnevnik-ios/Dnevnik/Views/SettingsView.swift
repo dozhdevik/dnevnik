@@ -74,14 +74,25 @@ struct SettingsView: View {
 
                     // Grading & School Year
                     Section("Учебный год и оценки") {
-                        Picker("Система оценок", selection: $store.gradeScale) {
+                        Picker("Исходная система", selection: $store.sourceGradeScale) {
                             ForEach(GradeScale.allCases) { scale in
                                 Text(scale.title).tag(scale)
                             }
                         }
-                        Text(store.gradeScale.hint)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Picker("Показывать оценки в", selection: $store.gradeScale) {
+                            ForEach(GradeScale.allCases) { scale in
+                                Text(scale.title).tag(scale)
+                            }
+                        }
+                        if store.sourceGradeScale != store.gradeScale {
+                            Text("Конвертация: \(store.gradeScale.conversionPreview(from: store.sourceGradeScale))")
+                                .font(.caption)
+                                .foregroundStyle(store.accent.color)
+                        } else {
+                            Text(store.gradeScale.hint)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
 
                         Picker("Учебный год", selection: $store.schoolYearSystem) {
                             ForEach(SchoolYearSystem.allCases) { sys in

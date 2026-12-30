@@ -315,7 +315,8 @@ struct FinalGradesView: View {
         .frame(width: colWidth, height: rowHeight)
     }
 
-    private func gradePill(_ value: String, compact: Bool, isHalfBadge: Bool = false, action: @escaping () -> Void) -> some View {
+    private func gradePill(_ rawValue: String, compact: Bool, isHalfBadge: Bool = false, action: @escaping () -> Void) -> some View {
+        let value = store.displayGrade(rawValue)
         let firstPart = value.replacingOccurrences(of: "\\", with: "/").split(separator: "/").first.map(String.init) ?? value
         let color = GradeTheme.color(forValue: firstPart, scale: store.gradeScale)
 
@@ -379,14 +380,16 @@ struct FinalGradesView: View {
     }
 
     private func finalMarkDetailSheet(_ item: InspectedFinalMark) -> some View {
-        let color = GradeTheme.color(forValue: item.entry.value, scale: store.gradeScale)
+        let displayVal = store.displayGrade(item.entry.value)
+        let origVal = store.originalGradeIfConverted(item.entry.value)
+        let color = GradeTheme.color(forValue: displayVal, scale: store.gradeScale)
         return NavigationStack {
             ZStack {
                 AmbientGlassBackdrop(accent: store.accent.color)
 
                 VStack(spacing: 16) {
-                    Text(item.entry.value)
-                        .font(.system(size: 64, weight: .bold, design: .rounded))
+                    Text(displayVal)
+                        .font(.system(size: displayVal.count >= 3 ? 40 : 64, weight: .bold, design: .rounded))
                         .foregroundStyle(color)
                         .frame(width: 110, height: 110)
                         .liquidGlass(in: Circle(), tint: color.opacity(0.24))
@@ -398,6 +401,11 @@ struct FinalGradesView: View {
                         Text("\(item.columnCode) · \(item.entry.title)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
+                        if let origVal {
+                            Text("В оригинале: \(origVal) (\(store.sourceGradeScale.title))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     if !item.entry.comment.isEmpty || !item.entry.dateISO.isEmpty {

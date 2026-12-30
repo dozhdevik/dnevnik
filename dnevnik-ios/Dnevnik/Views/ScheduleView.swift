@@ -478,22 +478,25 @@ private struct LessonGlassCard: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(lesson.marks) { mark in
-                                    GradeDroplet(value: mark.value, weight: mark.weight, scale: store.gradeScale)
+                                    let shownValue = store.displayGrade(mark.value)
+                                    let originalValue = store.originalGradeIfConverted(mark.value)
+                                    GradeDroplet(value: shownValue, weight: mark.weight, scale: store.gradeScale)
                                         .contextMenu {
                                             Button {
-                                                UIPasteboard.general.string = "\(lesson.subject): \(mark.value)"
+                                                UIPasteboard.general.string = "\(lesson.subject): \(shownValue)"
                                             } label: {
                                                 Label("Скопировать", systemImage: "doc.on.doc")
                                             }
                                         } preview: {
                                             GradePreviewCard(
                                                 subject: lesson.subject,
-                                                value: mark.value,
+                                                value: shownValue,
                                                 weight: mark.weight,
                                                 dateText: DateUtils.dayTitle(lesson.date ?? Date()),
                                                 workKind: mark.workKind,
                                                 comment: mark.comment,
-                                                scale: store.gradeScale
+                                                scale: store.gradeScale,
+                                                originalValue: originalValue
                                             )
                                         }
                                 }
@@ -693,7 +696,7 @@ private struct LessonDetailSheet: View {
                                 HStack(spacing: 10) {
                                     ForEach(currentLesson.marks) { mark in
                                         HStack(spacing: 8) {
-                                            GradeDroplet(value: mark.value, weight: mark.weight, scale: store.gradeScale, size: 40)
+                                            GradeDroplet(value: store.displayGrade(mark.value), weight: mark.weight, scale: store.gradeScale, size: 40)
                                             if !mark.workKind.isEmpty || !mark.comment.isEmpty {
                                                 VStack(alignment: .leading) {
                                                     if !mark.workKind.isEmpty {
